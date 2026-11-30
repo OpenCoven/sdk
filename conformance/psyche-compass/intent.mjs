@@ -2,9 +2,15 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { runOperation } from '@opencoven/sdk-core';
+
+const resolveFromConsumer = createRequire(import.meta.url);
+const resolveFromCave = createRequire(resolveFromConsumer.resolve('@opencoven/cave-client'));
+assert.equal(realpathSync(resolveFromCave.resolve('@opencoven/sdk-core')),
+  realpathSync(resolveFromConsumer.resolve('@opencoven/sdk-core')), 'Cave client uses a different SDK core');
 
 const [kit, source, target] = process.argv.slice(2);
 const verifier = path.join(kit, 'bin', 'verify-profile');
@@ -24,6 +30,7 @@ for (const [label, bytes, expectedCode] of [
 ]) {
   writeFileSync(file, bytes);
   const phases = [];
+  let verdict;
   const operation = runOperation({ system: 'sdk', operation: 'verifyExperimentalIntent' }, {
     observer: {
       onEvent: event => phases.push(event.phase),
@@ -35,6 +42,7 @@ for (const [label, bytes, expectedCode] of [
     });
     if (result.error) throw result.error;
     const report = JSON.parse(result.stdout);
+    verdict = { actualCode: report.code, exitCode: result.status, redispatch: report.redispatch };
     assert.equal(report.redispatch, false);
     assert.equal(report.code, expectedCode);
     if (expectedCode === 'intent_verified') {
@@ -54,5 +62,6 @@ for (const [label, bytes, expectedCode] of [
     await assert.rejects(operation, { code: expectedCode });
     assert.deepEqual(phases, ['start', 'failure']);
   }
-  console.log(JSON.stringify({ label, expectedCode, phases, source, vectorSha256: digest }));
+  console.log(JSON.stringify({ label, expectedCode, ...verdict, phases, source, vectorSha256: digest,
+    inputSha256: createHash('sha256').update(bytes).digest('hex') }));
 }
