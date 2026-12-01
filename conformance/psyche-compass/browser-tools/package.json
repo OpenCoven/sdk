@@ -1,0 +1,7 @@
+{
+  "dependencies": {
+    "playwright": "1.64.1"
+  },
+  "name": "sdk-psyche-compass-browser-tools",
+  "private": true
+}
