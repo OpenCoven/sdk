@@ -35,6 +35,8 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Qualify both packed consumers
         env:
+          # The pinned Cave TypeScript build exceeds the hosted default 2 GiB heap.
+          NODE_OPTIONS: --max-old-space-size=6144
           CONFORMANCE_RECEIPT: ${{ runner.temp }}/psyche-compass.json
         run: corepack pnpm@10.34.0 run conformance:psyche-compass
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
