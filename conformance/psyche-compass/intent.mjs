@@ -22,8 +22,11 @@ const record = JSON.parse(original);
 const { familiar_snapshot_id: snapshot, ...withoutSnapshot } = record;
 assert.ok(snapshot);
 
-for (const [label, bytes, expectedCode] of [
+for (const [label, bytes, expectedCode, expectedSource = source] of [
   ['exact vector', original, 'intent_verified'],
+  ['wrong producer', original, 'provenance_mismatch', '0'.repeat(40)],
+  ['malformed JSON', '{', 'intent_json_invalid'],
+  ['duplicate snapshot reference', original.toString().replace('{', `{"familiar_snapshot_id":${JSON.stringify(snapshot)},`), 'intent_decoder_rejected'],
   ['changed original bytes', Buffer.concat([original, Buffer.from('\n')]), 'intent_digest_mismatch'],
   ['incompatible version', JSON.stringify({ ...record, schema_version: 'psyche.intent.v2' }), 'intent_schema_rejected'],
   ['missing snapshot reference', JSON.stringify(withoutSnapshot), 'intent_schema_rejected'],
@@ -37,7 +40,7 @@ for (const [label, bytes, expectedCode] of [
       onObserverError: error => { throw error; },
     },
   }, async () => {
-    const result = spawnSync(verifier, [kit, '--source', source, '--target', target, '--intent', file], {
+    const result = spawnSync(verifier, [kit, '--source', expectedSource, '--target', target, '--intent', file], {
       encoding: 'utf8', timeout: 60_000,
     });
     if (result.error) throw result.error;
@@ -62,6 +65,6 @@ for (const [label, bytes, expectedCode] of [
     await assert.rejects(operation, { code: expectedCode });
     assert.deepEqual(phases, ['start', 'failure']);
   }
-  console.log(JSON.stringify({ label, expectedCode, ...verdict, phases, source, vectorSha256: digest,
+  console.log(JSON.stringify({ label, expectedCode, ...verdict, phases, source: expectedSource, vectorSha256: digest,
     inputSha256: createHash('sha256').update(bytes).digest('hex') }));
 }
