@@ -1,5 +1,7 @@
 # OpenCoven TypeScript SDK
 
+<img src="https://raw.githubusercontent.com/OpenCoven/.github/93d44fab673718401cf8374d1a579813c163db1b/profile/assets/readme-kit/protocol.svg" width="100%" alt="" />
+
 > [!WARNING]
 > **Experimental — not ready for public consumption.** This SDK is under active
 > development, has not completed its first-release security review, and may
