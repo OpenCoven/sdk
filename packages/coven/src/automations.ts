@@ -18,6 +18,10 @@ import {
 import {
   FINITE_LOOKUP, finiteExpectation, type CovenFiniteRegistrationExpectation, type CovenFiniteRegistrationHistory,
 } from './automations-finite.js';
+import {
+  CHECK_LOOKUP, checkExpectation, type CovenPsycheCheckExpectation, type CovenPsycheCheckHistory,
+} from './automations-psyche-check.js';
+import { CHECK_PROFILE } from './automations-psyche-outcome.js';
 import { historyCursor } from './automations-history.js';
 import type { CovenMissionCommandRequest } from './missions-commands.js';
 import type { CovenMissionGetRequest } from './missions-get.js';
@@ -494,6 +498,18 @@ export class CovenAutomationsClient {
     return await this.#read({ action: 'coven.automations.occurrence.get.v1', id }, options) as CovenAutomationOccurrenceResult;
   }
 
+  /** Read one original v2 digest admission and, if settled, the signed producer outcome. */
+  async lookupPsycheCheck(
+    expected: CovenPsycheCheckExpectation,
+    options: OperationOptions = {},
+  ): Promise<CovenPsycheCheckHistory> {
+    const owned = checkExpectation(expected);
+    if (owned === undefined) return definitionReadFailure('invalid_options', 'automations.lookupPsycheCheck');
+    return await this.#read(
+      { action: CHECK_LOOKUP, profile: CHECK_PROFILE, adoptionKey: owned.adoptionKey }, options, owned,
+    ) as CovenPsycheCheckHistory;
+  }
+
   /** Recover one retained decision. This does not confirm, withdraw or renew a registration. */
   async lookupFiniteRegistration(
     expected: CovenFiniteRegistrationExpectation,
@@ -526,8 +542,8 @@ export class CovenAutomationsClient {
   async #read(
     request: CovenAutomationDefinitionReadRequest,
     options: OperationOptions,
-    expected?: CovenFiniteRegistrationExpectation,
-  ): Promise<CovenFiniteRegistrationHistory | CovenAutomationDefinitionList | CovenAutomationDefinition | CovenAutomationHealthResult | CovenAutomationRunsResult |
+    expected?: CovenPsycheCheckExpectation | CovenFiniteRegistrationExpectation,
+  ): Promise<CovenPsycheCheckHistory | CovenFiniteRegistrationHistory | CovenAutomationDefinitionList | CovenAutomationDefinition | CovenAutomationHealthResult | CovenAutomationRunsResult |
     CovenAutomationOccurrencesResult | CovenAutomationOccurrenceHistoryPage | CovenAutomationOccurrenceResult |
     CovenAutomationRunResult | CovenAutomationRunHistoryPage | CovenAutomationReceiptResult | CovenAutomationEventPage> {
     const operation = request.action === 'coven.automations.definition.list.v1' ? 'automations.list'
@@ -537,6 +553,7 @@ export class CovenAutomationsClient {
       : request.action === 'coven.automations.occurrence.get.v1' ? 'automations.getOccurrence'
       : request.action === 'coven.automations.run.get.v1' ? 'automations.getRun'
       : request.action === 'coven.automations.run.history.v1' ? 'automations.runHistory'
+      : request.action === CHECK_LOOKUP ? 'automations.lookupPsycheCheck'
       : request.action === FINITE_LOOKUP ? 'automations.lookupFiniteRegistration'
       : request.action === 'coven.automations.receipt.get.v1' ? 'automations.getReceipt'
       : request.action === 'coven.automations.events.subscribe.v1' ? 'automations.events'
@@ -559,8 +576,8 @@ export class CovenAutomationsClient {
           checkReadContext(context, operation);
           const advertised = decode(response.status, response.body);
           if (advertised.status !== 'available' || !advertised.actions.includes(request.action) ||
-            (request.action === FINITE_LOOKUP && (advertised.policy !== 'allow' ||
-              advertised.actions.filter((action) => action === FINITE_LOOKUP).length !== 1))) {
+            ((request.action === CHECK_LOOKUP || request.action === FINITE_LOOKUP) && (advertised.policy !== 'allow' ||
+              advertised.actions.filter((action) => action === request.action).length !== 1))) {
             return definitionReadFailure('capability_unsupported', operation);
           }
           checkReadContext(context, operation);

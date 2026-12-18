@@ -19,6 +19,8 @@ import type { OperationContext, OperationOptions } from '@opencoven/sdk-core';
 import { afterEach, describe, expect, expectTypeOf, test, vi } from 'vitest';
 import eventVectors from '../packages/coven/fixtures/automations-events-v1/event-reducer-determinism.vectors.json' with { type: 'json' };
 
+import { checkAction, checkFixture, checkProfile } from './helpers/psyche-check.js';
+
 const receiptAction = 'coven.automations.receipt.get.v1';
 const receiptResult = {
   receipt: {
@@ -200,6 +202,25 @@ describe.each(['unix', 'windows'] as const)('%s Automations parity', (platform) 
       .toEqual({ status: 'withdrawn', operation, historical: true });
     expect(sockets).toHaveLength(2);
     expect(sockets[1]?.writes[0]?.split('\r\n\r\n')[1]).toBe(JSON.stringify({ action, operation }));
+  });
+
+  test.skipIf(platform === 'unix' && process.platform === 'win32')('bounds a signed Psyche outcome on the owner read path', async () => {
+    const { client, configure, sockets } = setup(platform);
+    const { expected, envelope } = checkFixture({ failed: true });
+    const body = JSON.stringify(envelope);
+    configure.mockImplementation((socket, index) => {
+      socket.response = index % 2 === 0 ? Buffer.from(JSON.stringify(advertisement([checkAction])))
+        : Buffer.from(body.padEnd(index === 1 ? 262_144 : 262_145));
+    });
+    await expect(client.lookupPsycheCheck(expected)).resolves.toMatchObject({
+      status: 'settled', historical: true, outcome: 'expectation_mismatch',
+    });
+    expect(sockets).toHaveLength(2);
+    expect(sockets[1]?.writes[0]?.split('\r\n\r\n')[1]).toBe(JSON.stringify({
+      action: checkAction, profile: checkProfile, adoptionKey: expected.adoptionKey,
+    }));
+    await expect(client.lookupPsycheCheck(expected)).rejects.toMatchObject({ code: 'body_limit' });
+    expect(sockets).toHaveLength(4);
   });
 
   test.skipIf(platform === 'unix' && process.platform === 'win32')('reads 100 events with an event-only 1 MiB bound', async () => {

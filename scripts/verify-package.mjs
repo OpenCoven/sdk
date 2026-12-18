@@ -315,6 +315,7 @@ import {
   type CovenAutomationEvent, type CovenAutomationEventPage, type CovenAutomationEventStream,
   type CovenAutomationEventsOptions, type CovenAutomationEventsRequest,
   type CovenAutomationReceiptTrustContext, type CovenAutomationReceiptVerification,
+  type CovenPsycheCheckExpectation, type CovenPsycheCheckHistory, type CovenPsycheCheckPin, type CovenPsycheCheckRequest,
   type CovenFiniteRegistrationExpectation, type CovenFiniteRegistrationHistory,
   type CovenAutomationDefinitionDocument, type CovenAutomationDefinitionDigestResult,
   type CovenAutomationEventIntegrity, type CovenAutomationEventReduction,
@@ -410,6 +411,22 @@ if (history.status === 'withdrawn') {
 }
 // @ts-expect-error an operation alone cannot establish the caller's original binding
 await automations.lookupFiniteRegistration({ operation: 'partial' });
+declare const admitted: CovenPsycheCheckExpectation;
+const trustedPin: CovenPsycheCheckPin = admitted.pin;
+const checkRequest: CovenPsycheCheckRequest = {
+  action: 'coven.automations.psyche.lookup.v1', profile: 'coven.psyche.two-lane-digest.v2', adoptionKey: admitted.adoptionKey,
+};
+const observation: CovenPsycheCheckHistory = await automations.lookupPsycheCheck(admitted);
+if (observation.status === 'settled') {
+  observation.outcome satisfies 'succeeded' | 'expectation_mismatch';
+} else {
+  // @ts-expect-error an unresolved admission has no terminal evidence
+  observation.receiptId;
+}
+const { expectedPacketDigest, ...incomplete } = admitted;
+// @ts-expect-error the original packet digest is mandatory
+await automations.lookupPsycheCheck(incomplete);
+void [trustedPin, checkRequest, expectedPacketDigest];
 const stream: CovenAutomationEventStream = { kind: 'automation', id: 'morning' };
 const query: CovenAutomationEventsOptions = { stream, after: 0 };
 const request: CovenAutomationEventsRequest = { action: 'coven.automations.events.subscribe.v1', ...query };
@@ -533,6 +550,22 @@ const ticket = {
   actionDigest: 'sha256:' + 'a'.repeat(64),
 };
 const record = { status: 'registered', ticket, at: '2026-12-15T18:30:02.000Z', fingerprint: 'sha256:' + 'f'.repeat(64) };
+const checkAction = 'coven.automations.psyche.lookup.v1';
+const checkProfile = 'coven.psyche.two-lane-digest.v2';
+const { createHash, generateKeyPairSync } = await import('node:crypto');
+const unsigned = { executionBinding: {}, invocation: {}, request: {} };
+const admission = {
+  adoptionKey: 'dispatch:original', expectedAttemptId: 'attempt-1',
+  expectedPrincipalId: 'principal:coven-local-owner:' + 'd'.repeat(32),
+  expectedAutomationId: 'original', expectedRevision: 1,
+  expectedPacketDigest: 'sha256:' + createHash('sha256').update(JSON.stringify(unsigned)).digest('hex'),
+  pin: {
+    producerInstance: 'original-producer', role: 'dispatch-authority', keyId: 'original-key', proofRef: 'original-proof',
+    publicKeyDerHex: generateKeyPairSync('ed25519').publicKey.export({ format: 'der', type: 'spki' }).toString('hex'),
+    validFrom: '2025-01-01T00:00:00.000Z', validUntil: null, revokedAt: null,
+  },
+};
+let checkReads = 0;
 const eventsAction = 'coven.automations.events.subscribe.v1';
 const eventStream = { kind: 'automation', id: 'morning' };
 const eventPage = {
@@ -551,7 +584,7 @@ const automationsClient = new CovenClient({
       contexts.push(context);
       return { status: 200, body: Buffer.from(JSON.stringify({ capabilities: [{
         id: 'coven.automations', label: 'Automations', adapter: 'coven-daemon', status: 'available',
-        policy: 'allow', actions: [listAction, eventsAction, lookupAction], variantNegotiation: {
+        policy: 'allow', actions: [listAction, eventsAction, checkAction, lookupAction], variantNegotiation: {
           version: 1, contractProfile: 'coven.automations.v1', description: 'Negotiation',
           supported: { triggers: [], conditions: [], actions: [], triggerPolicies: [], deliveryPolicies: [], retentionPolicies: [] },
           experimental: [], refused: [], negotiationRules: [],
@@ -564,6 +597,16 @@ const automationsClient = new CovenClient({
         assert.deepEqual(request, { action: lookupAction, operation });
         return { status: 200, body: Buffer.from(JSON.stringify({
           ok: true, accepted: true, action: lookupAction, status: 'completed', result: record,
+        })) };
+      }
+      if (request.action === checkAction) {
+        assert.deepEqual(request, { action: checkAction, profile: checkProfile, adoptionKey: admission.adoptionKey });
+        if (++checkReads === 1) return { status: 404, body: Buffer.from(JSON.stringify({
+          action: checkAction, ok: false, accepted: false, status: 'rejected', reason: 'private',
+          error: { code: 'NOT_FOUND', httpStatus: 404, retryable: false, message: 'private' },
+        })) };
+        return { status: 200, body: Buffer.from(JSON.stringify({
+          action: checkAction, ok: true, accepted: true, status: 'completed', result: { packet: unsigned, receipt: null },
         })) };
       }
       if (request.action === eventsAction) {
@@ -643,6 +686,15 @@ await assert.rejects(automations.lookupFiniteRegistration({ ticket, fingerprint:
   (error) => isCovenClientError(error) && error.code === 'invalid_response');
 assert.ok(!JSON.stringify(operationEvents).includes(operation));
 console.log('Packed historical finite registration lookup passed.');
+await assert.rejects(automations.lookupPsycheCheck(admission),
+  (error) => isCovenClientError(error) && error.code === 'not_found');
+await assert.rejects(automations.lookupPsycheCheck(admission),
+  (error) => isCovenClientError(error) && error.code === 'invalid_response');
+assert.equal(checkReads, 2);
+for (const field of [admission.adoptionKey, admission.expectedPacketDigest, admission.pin.keyId, admission.expectedPrincipalId]) {
+  assert.ok(!JSON.stringify(operationEvents).includes(field));
+}
+console.log('Packed Psyche check binding and refusal passed.');
 const unconfigured = new CovenClient({ transport: { health: async () => ({}) } });
 assert.equal(unconfigured.automations, undefined);
 assert.throws(() => unconfigured.requireAutomations(), (error) =>

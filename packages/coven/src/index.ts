@@ -16,6 +16,9 @@ export type {
 export type {
   CovenFiniteRegistrationExpectation, CovenFiniteRegistrationHistory, CovenFiniteRegistrationLookupRequest,
 } from './automations-finite.js';
+export type {
+  CovenPsycheCheckExpectation, CovenPsycheCheckHistory, CovenPsycheCheckPin, CovenPsycheCheckRequest,
+} from './automations-psyche-check.js';
 export { createCovenAutomationsUnixTransport } from './automations-unix.js';
 export type { CovenAutomationsUnixTransportOptions } from './automations-unix.js';
 export { createCovenAutomationsWindowsTransport } from './automations-windows.js';
