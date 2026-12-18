@@ -1,30 +1,10 @@
 import {
-  createCovenAutomationsClient, type CovenAutomationDefinitionReadRequest, type CovenPsycheCheckHistory,
+  type CovenAutomationDefinitionReadRequest, type CovenPsycheCheckHistory,
 } from '@opencoven/coven-client';
-import type { OperationContext } from '@opencoven/sdk-core';
 import { expect, expectTypeOf, test, vi } from 'vitest';
 
 import { definitionReadBytes } from '../packages/coven/src/automations-definitions.js';
-import { checkAction, checkFixture, checkProfile } from './helpers/psyche-check.js';
-
-function setup(reply: unknown, status = 200, actions = [checkAction]) {
-  const transport = {
-    capabilities: vi.fn<(context: OperationContext) => Promise<{ status: number; body: Buffer }>>()
-      .mockResolvedValue({ status: 200, body: Buffer.from(JSON.stringify({ capabilities: [{
-        id: 'coven.automations', label: 'Automations', adapter: 'coven-daemon', status: 'available', policy: 'allow', actions,
-        variantNegotiation: {
-          version: 1, contractProfile: 'coven.automations.v1', description: 'Negotiation',
-          supported: { triggers: [], conditions: [], actions: [], triggerPolicies: [], deliveryPolicies: [], retentionPolicies: [] },
-          experimental: [], refused: [], negotiationRules: [],
-        },
-      }] })) }),
-    readDefinitions: vi.fn<(request: CovenAutomationDefinitionReadRequest, context: OperationContext) =>
-      Promise<{ status: number; body: Buffer }>>()
-      .mockResolvedValue({ status, body: Buffer.isBuffer(reply) ? reply : Buffer.from(JSON.stringify(reply)) }),
-    sendCommand: vi.fn<() => Promise<never>>(),
-  };
-  return { client: createCovenAutomationsClient({ transport }), transport };
-}
+import { checkAction, checkFixture, checkProfile, psycheRead as setup } from './helpers/psyche-check.js';
 
 test.each([false, true])('returns only a historical signed result (failed=%s)', async (failed) => {
   const { expected, envelope, receipt } = checkFixture({ failed });

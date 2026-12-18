@@ -316,6 +316,7 @@ import {
   type CovenAutomationEventsOptions, type CovenAutomationEventsRequest,
   type CovenAutomationReceiptTrustContext, type CovenAutomationReceiptVerification,
   type CovenPsycheCheckExpectation, type CovenPsycheCheckHistory, type CovenPsycheCheckPin, type CovenPsycheCheckRequest,
+  type CovenPsycheReportExpectation, type CovenPsycheReportHistory, type CovenPsycheReportRequest,
   type CovenFiniteRegistrationExpectation, type CovenFiniteRegistrationHistory,
   type CovenFiniteRegistrationInspection, type CovenFiniteRegistrationInspectionRequest, type CovenFiniteRegistrationSelection,
   type CovenFiniteSubjectObservation, type CovenFiniteSubjectRecord, type CovenFiniteSubjectRequest, type CovenFiniteSubjectSelection,
@@ -464,6 +465,21 @@ const { expectedPacketDigest, ...incomplete } = admitted;
 // @ts-expect-error the original packet digest is mandatory
 await automations.lookupPsycheCheck(incomplete);
 void [trustedPin, checkRequest, expectedPacketDigest];
+declare const selectedReport: CovenPsycheReportExpectation;
+const reportRequest: CovenPsycheReportRequest = {
+  action: 'coven.automations.psyche.report.lookup.v1', profile: 'coven.psyche.disposable-report.v1',
+  adoptionKey: selectedReport.adoptionKey, expectedFingerprint: selectedReport.expectedFingerprint,
+};
+const sample: CovenPsycheReportHistory = await automations.lookupPsycheReport(selectedReport);
+sample.reportedDependencies satisfies string;
+sample.agreementRevision satisfies number;
+sample.reportRevision satisfies number;
+if (sample.status === 'settled') sample.outcome satisfies 'succeeded' | 'expectation_mismatch';
+// @ts-expect-error the original check alone cannot select a finite agreement
+await automations.lookupPsycheReport(admitted);
+// @ts-expect-error the raw sample stays private
+sample.packet;
+void reportRequest;
 const stream: CovenAutomationEventStream = { kind: 'automation', id: 'morning' };
 const query: CovenAutomationEventsOptions = { stream, after: 0 };
 const request: CovenAutomationEventsRequest = { action: 'coven.automations.events.subscribe.v1', ...query };
@@ -603,6 +619,7 @@ const inspection = {
   triggers: 'sha256:' + '3'.repeat(64), checker: 'sha256:' + '4'.repeat(64),
   freshnessSeconds: 600, response: 'RequestAuthorization', status: 'paused',
 };
+const reportAction = 'coven.automations.psyche.report.lookup.v1';
 const checkAction = 'coven.automations.psyche.lookup.v1';
 const checkProfile = 'coven.psyche.two-lane-digest.v2';
 const { createHash, generateKeyPairSync } = await import('node:crypto');
@@ -620,6 +637,7 @@ const admission = {
 };
 const draftSubject = { automationId: 'draft', expectedRevision: 2, expectedReference: 'registration:v1:' + '6'.repeat(64) };
 let subjectReads = 0;
+let reportReads = 0;
 let checkReads = 0;
 const eventsAction = 'coven.automations.events.subscribe.v1';
 const eventStream = { kind: 'automation', id: 'morning' };
@@ -639,7 +657,7 @@ const automationsClient = new CovenClient({
       contexts.push(context);
       return { status: 200, body: Buffer.from(JSON.stringify({ capabilities: [{
         id: 'coven.automations', label: 'Automations', adapter: 'coven-daemon', status: 'available',
-        policy: 'allow', actions: [listAction, eventsAction, checkAction, lookupAction, statusAction, inspectAction, subjectAction], variantNegotiation: {
+        policy: 'allow', actions: [listAction, eventsAction, checkAction, reportAction, lookupAction, statusAction, inspectAction, subjectAction], variantNegotiation: {
           version: 1, contractProfile: 'coven.automations.v1', description: 'Negotiation',
           supported: { triggers: [], conditions: [], actions: [], triggerPolicies: [], deliveryPolicies: [], retentionPolicies: [] },
           experimental: [], refused: [], negotiationRules: [],
@@ -675,6 +693,20 @@ const automationsClient = new CovenClient({
         assert.deepEqual(request, { action: lookupAction, operation });
         return { status: 200, body: Buffer.from(JSON.stringify({
           ok: true, accepted: true, action: lookupAction, status: 'completed', result: record,
+        })) };
+      }
+      if (request.action === reportAction) {
+        assert.deepEqual(request, {
+          action: reportAction, profile: 'coven.psyche.disposable-report.v1',
+          adoptionKey: admission.adoptionKey, expectedFingerprint: record.fingerprint,
+        });
+        if (++reportReads === 1) return { status: 404, body: Buffer.from(JSON.stringify({
+          action: reportAction, ok: false, accepted: false, status: 'rejected', reason: 'private',
+          error: { code: 'NOT_FOUND', httpStatus: 404, retryable: false, message: 'private' },
+        })) };
+        return { status: 200, body: Buffer.from(JSON.stringify({
+          action: reportAction, ok: true, accepted: true, status: 'completed',
+          result: { packet: unsigned, receipt: null, reportEvidence: {} },
         })) };
       }
       if (request.action === checkAction) {
@@ -798,6 +830,13 @@ for (const field of [admission.adoptionKey, admission.expectedPacketDigest, admi
   assert.ok(!JSON.stringify(operationEvents).includes(field));
 }
 console.log('Packed Psyche check binding and refusal passed.');
+const selectedReport = { ...admission, expectedFingerprint: record.fingerprint, expectedAgreementRevision: 1 };
+for (const code of ['not_found', 'invalid_response']) {
+  await assert.rejects(automations.lookupPsycheReport(selectedReport), (error) => isCovenClientError(error) && error.code === code);
+}
+assert.equal(reportReads, 2);
+assert.ok(!JSON.stringify(operationEvents).includes(record.fingerprint));
+console.log('Packed Psyche report binding and refusal passed.');
 const unconfigured = new CovenClient({ transport: { health: async () => ({}) } });
 assert.equal(unconfigured.automations, undefined);
 assert.throws(() => unconfigured.requireAutomations(), (error) =>

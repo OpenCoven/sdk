@@ -24,7 +24,11 @@ import {
   CHECK_LOOKUP, CHECK_MAX_BYTES, checkHistory, checkKey,
   type CovenPsycheCheckExpectation, type CovenPsycheCheckHistory, type CovenPsycheCheckRequest,
 } from './automations-psyche-check.js';
-import { CHECK_PROFILE } from './automations-psyche-outcome.js';
+import { CHECK_PROFILE, pinDigest } from './automations-psyche-outcome.js';
+import {
+  REPORT_LOOKUP, REPORT_PROFILE, reportHistory, type CovenPsycheReportExpectation,
+  type CovenPsycheReportHistory, type CovenPsycheReportRequest,
+} from './automations-psyche-report.js';
 import {
   FINITE_STATUS, finiteStatus, statusRequest, type CovenFiniteRegistrationStatus,
   type CovenFiniteRegistrationStatusExpectation, type CovenFiniteRegistrationStatusRequest,
@@ -134,6 +138,7 @@ export type CovenAutomationDefinitionReadRequest =
   | { readonly action: 'coven.automations.run.get.v1'; readonly id: string }
   | { readonly action: 'coven.automations.receipt.get.v1'; readonly id: string }
   | CovenPsycheCheckRequest
+  | CovenPsycheReportRequest
   | CovenFiniteRegistrationLookupRequest
   | CovenFiniteRegistrationStatusRequest
   | CovenFiniteRegistrationInspectionRequest
@@ -141,7 +146,7 @@ export type CovenAutomationDefinitionReadRequest =
   | CovenAutomationEventsRequest;
 
 export function isPsycheOwnerRead(action: string): boolean {
-  return action === CHECK_LOOKUP || action === FINITE_LOOKUP || action === FINITE_STATUS ||
+  return action === CHECK_LOOKUP || action === REPORT_LOOKUP || action === FINITE_LOOKUP || action === FINITE_STATUS ||
     action === FINITE_INSPECT || action === FINITE_SUBJECT;
 }
 
@@ -150,6 +155,7 @@ export function isPsycheOwnerRead(action: string): boolean {
  * Capabilities, health and other narrow diagnostic reads retain their own cap. */
 export function definitionReadResponseLimit(action: string): number {
   switch (action) {
+    case REPORT_LOOKUP:
     case CHECK_LOOKUP: return CHECK_MAX_BYTES;
     case FINITE_LOOKUP: return FINITE_LOOKUP_MAX_BYTES;
     case 'coven.automations.definition.list.v1':
@@ -216,6 +222,12 @@ export function definitionReadBytes(request: CovenAutomationDefinitionReadReques
   if (action === FINITE_STATUS) {
     const wire = statusRequest(request);
     return wire === undefined ? invalid() : Buffer.from(JSON.stringify(wire));
+  }
+  if (action === REPORT_LOOKUP) {
+    const adoptionKey = own('adoptionKey');
+    const expectedFingerprint = own('expectedFingerprint');
+    if (keys.length !== 4 || own('profile') !== REPORT_PROFILE || !checkKey(adoptionKey) || !pinDigest(expectedFingerprint)) return invalid();
+    return Buffer.from(JSON.stringify({ action, profile: REPORT_PROFILE, adoptionKey, expectedFingerprint }));
   }
   if (action === CHECK_LOOKUP) {
     const adoptionKey = own('adoptionKey');
@@ -291,8 +303,10 @@ export function decodeDefinitionRead(
   bytes: Uint8Array,
   request: CovenAutomationDefinitionReadRequest,
   operation: string,
-  expected?: CovenPsycheCheckExpectation | CovenFiniteRegistrationExpectation | CovenFiniteRegistrationStatusExpectation,
-): CovenPsycheCheckHistory | CovenFiniteRegistrationHistory | CovenFiniteRegistrationStatus | CovenFiniteRegistrationInspection |
+  expected?: CovenPsycheCheckExpectation | CovenPsycheReportExpectation | CovenFiniteRegistrationExpectation |
+    CovenFiniteRegistrationStatusExpectation,
+): CovenPsycheCheckHistory | CovenPsycheReportHistory | CovenFiniteRegistrationHistory |
+  CovenFiniteRegistrationStatus | CovenFiniteRegistrationInspection |
   CovenFiniteSubjectObservation |
   CovenAutomationDefinitionList | CovenAutomationDefinition | CovenAutomationHealthResult | CovenAutomationRunsResult |
   CovenAutomationOccurrencesResult | CovenAutomationOccurrenceHistoryPage | CovenAutomationOccurrenceResult |
@@ -316,10 +330,17 @@ export function decodeDefinitionRead(
     return observation ?? invalid();
   }
   if (request.action === FINITE_STATUS) {
-    if (expected === undefined || !('expectedFingerprint' in expected)) return invalid();
+    if (expected === undefined || !('ticket' in expected) || !('expectedFingerprint' in expected)) return invalid();
     const snapshot = finiteStatus(status, value, expected);
     if (snapshot === 'authority_required') return definitionReadFailure(snapshot, operation);
     return snapshot ?? invalid();
+  }
+  if (request.action === REPORT_LOOKUP) {
+    if (expected === undefined || !('expectedAgreementRevision' in expected) || expected.adoptionKey !== request.adoptionKey ||
+      expected.expectedFingerprint !== request.expectedFingerprint || request.profile !== REPORT_PROFILE) return invalid();
+    const history = reportHistory(status, value, expected);
+    if (typeof history === 'string') return definitionReadFailure(history, operation);
+    return history ?? invalid();
   }
   if (request.action === CHECK_LOOKUP) {
     if (expected === undefined || !('adoptionKey' in expected) || expected.adoptionKey !== request.adoptionKey ||

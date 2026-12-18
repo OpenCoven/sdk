@@ -1,5 +1,9 @@
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 
+import { createCovenAutomationsClient, type CovenAutomationDefinitionReadRequest } from '@opencoven/coven-client';
+import type { OperationContext } from '@opencoven/sdk-core';
+import { vi } from 'vitest';
+
 // Synthetic authority and public data. No daemon key or retained receipt is part of this fixture.
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 const producer = { component: 'coven-daemon', implementationVersion: 'test', instanceId: 'local-authority' };
@@ -150,4 +154,57 @@ export function checkFixture(option: {
   });
   const receipt = { packet: structuredClone(packet), result, baseReceipt, receiptEvidence };
   return { expected, packet, receipt, envelope: { action: checkAction, accepted: true, ok: true, status: 'completed', result: { packet, receipt } } };
+}
+
+export function psycheRead(reply: unknown, status = 200, actions = [checkAction], policy = 'allow') {
+  const transport = {
+    capabilities: vi.fn<(context: OperationContext) => Promise<{ status: number; body: Buffer }>>()
+      .mockResolvedValue({ status: 200, body: Buffer.from(JSON.stringify({ capabilities: [{
+        id: 'coven.automations', label: 'Automations', adapter: 'coven-daemon', status: 'available', policy, actions,
+        variantNegotiation: {
+          version: 1, contractProfile: 'coven.automations.v1', description: 'Negotiation',
+          supported: { triggers: [], conditions: [], actions: [], triggerPolicies: [], deliveryPolicies: [], retentionPolicies: [] },
+          experimental: [], refused: [], negotiationRules: [],
+        },
+      }] })) }),
+    readDefinitions: vi.fn<(request: CovenAutomationDefinitionReadRequest, context: OperationContext) =>
+      Promise<{ status: number; body: Buffer }>>()
+      .mockResolvedValue({ status, body: Buffer.isBuffer(reply) ? reply : Buffer.from(JSON.stringify(reply)) }),
+    sendCommand: vi.fn<() => Promise<never>>(),
+  };
+  return { client: createCovenAutomationsClient({ transport }), transport };
+}
+
+export const reportAction = 'coven.automations.psyche.report.lookup.v1';
+export const reportProfile = 'coven.psyche.disposable-report.v1';
+export const reportDomain = 'coven-psyche-disposable-report';
+const expectedFingerprint = digest('original agreement');
+
+export function reportSource(input: string, revision: number, dependencies = digest('claimed vector')) {
+  return '{"dependencies":"' + dependencies + '","outcome":' + input + ',"revision":' + String(revision) + '}';
+}
+
+export function reportFixture(options: {
+  input?: string;
+  revision?: number;
+  agreementRevision?: number;
+  failed?: boolean;
+  unsettled?: boolean;
+  crossed?: NonNullable<Parameters<typeof checkFixture>[0]>['crossed'];
+  evidence?: Record<string, unknown>;
+  domain?: string;
+} = {}) {
+  const {
+    input = '{"health":"private sample"}', revision = 7, agreementRevision = 2, failed = false,
+    domain = reportDomain, crossed,
+  } = options;
+  const original = checkFixture({ input, failed, ...(crossed === undefined ? {} : { crossed }) });
+  const expected = { ...original.expected, expectedFingerprint, expectedAgreementRevision: agreementRevision };
+  const reportEvidence = seal(domain, {
+    profile: reportProfile, agreement: expectedFingerprint, agreementRevision,
+    packetDigest: expected.expectedPacketDigest, sourceDigest: 'sha256:' + sha(reportSource(input, revision)),
+    dependencies: digest('claimed vector'), revision, ...options.evidence,
+  });
+  const result = { packet: original.packet, receipt: options.unsettled ? null : original.receipt, reportEvidence };
+  return { expected, original, reportEvidence, envelope: { ...original.envelope, action: reportAction, result } };
 }
