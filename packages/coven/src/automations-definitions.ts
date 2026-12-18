@@ -16,6 +16,10 @@ import {
   type CovenAutomationOccurrenceHistoryPage, type CovenAutomationOccurrenceResult, type CovenAutomationOccurrencesResult, type CovenAutomationOccurrenceView,
   type CovenAutomationRunResult,
 } from './automations-occurrences.js';
+import {
+  FINITE_LOOKUP, FINITE_LOOKUP_MAX_BYTES, finiteHistory, finiteOperation,
+  type CovenFiniteRegistrationExpectation, type CovenFiniteRegistrationHistory, type CovenFiniteRegistrationLookupRequest,
+} from './automations-finite.js';
 import { missionGetBytes, type CovenMissionGetRequest } from './missions-get.js';
 
 /** Executable compatibility shape, not the normative rich AutomationDefinition. */
@@ -113,6 +117,7 @@ export type CovenAutomationDefinitionReadRequest =
   }
   | { readonly action: 'coven.automations.run.get.v1'; readonly id: string }
   | { readonly action: 'coven.automations.receipt.get.v1'; readonly id: string }
+  | CovenFiniteRegistrationLookupRequest
   | CovenAutomationEventsRequest;
 
 /** Finite response budgets for existing read actions. Definition-bearing reads
@@ -120,6 +125,7 @@ export type CovenAutomationDefinitionReadRequest =
  * Capabilities, health and other narrow diagnostic reads retain their own cap. */
 export function definitionReadResponseLimit(action: string): number {
   switch (action) {
+    case FINITE_LOOKUP: return FINITE_LOOKUP_MAX_BYTES;
     case 'coven.automations.definition.list.v1':
     case 'coven.automations.runs': return 4_194_304;
     case 'coven.automations.definition.get.v1':
@@ -173,6 +179,11 @@ export function definitionReadBytes(request: CovenAutomationDefinitionReadReques
   if (action === 'coven.automations.events.subscribe.v1') return eventsRequestBytes(request);
   if (action === 'coven.automations.mission.get.v1') return missionGetBytes(request);
   const keys = Reflect.ownKeys(descriptors);
+  if (action === FINITE_LOOKUP) {
+    const operation = own('operation');
+    if (keys.length !== 2 || !finiteOperation(operation)) return invalid();
+    return Buffer.from(JSON.stringify({ action, operation }));
+  }
   if (action === 'coven.automations.occurrence.list.v1') {
     const view = own('view');
     const limit = own('limit');
@@ -237,17 +248,24 @@ export function decodeDefinitionRead(
   bytes: Uint8Array,
   request: CovenAutomationDefinitionReadRequest,
   operation: string,
-): CovenAutomationDefinitionList | CovenAutomationDefinition | CovenAutomationHealthResult | CovenAutomationRunsResult |
+  expected?: CovenFiniteRegistrationExpectation,
+): CovenFiniteRegistrationHistory | CovenAutomationDefinitionList | CovenAutomationDefinition | CovenAutomationHealthResult | CovenAutomationRunsResult |
   CovenAutomationOccurrencesResult | CovenAutomationOccurrenceHistoryPage | CovenAutomationOccurrenceResult |
   CovenAutomationRunResult | CovenAutomationRunHistoryPage | CovenAutomationReceiptResult | CovenAutomationEventPage {
   const invalid = (): never => definitionReadFailure('invalid_response', operation);
   let value: unknown;
   try {
-    value = parsePolicyJson(bytes, definitionReadResponseLimit(request.action));
+    value = parsePolicyJson(bytes, definitionReadResponseLimit(request.action), request.action === FINITE_LOOKUP);
   } catch {
     return invalid();
   }
   if (!object(value) || value.action !== request.action) return invalid();
+  if (request.action === FINITE_LOOKUP) {
+    if (expected === undefined || expected.ticket.operation !== request.operation) return invalid();
+    const history = finiteHistory(status, value, expected);
+    if (history === 'authority_required') return definitionReadFailure(history, operation);
+    return history ?? invalid();
+  }
   if (request.action === 'coven.automations.events.subscribe.v1') return decodeEvents(status, value, request);
   if (request.action === 'coven.automations.receipt.get.v1') {
     return decodeReceiptRead(status, value, request.id.trim(), operation);

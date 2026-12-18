@@ -13,6 +13,9 @@ export type {
   CovenAutomationsClientOptions,
   CovenAutomationsTransport,
 } from './automations.js';
+export type {
+  CovenFiniteRegistrationExpectation, CovenFiniteRegistrationHistory, CovenFiniteRegistrationLookupRequest,
+} from './automations-finite.js';
 export { createCovenAutomationsUnixTransport } from './automations-unix.js';
 export type { CovenAutomationsUnixTransportOptions } from './automations-unix.js';
 export { createCovenAutomationsWindowsTransport } from './automations-windows.js';

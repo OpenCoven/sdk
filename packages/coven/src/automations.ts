@@ -15,6 +15,9 @@ import {
   verifyReceipt,
   type CovenAutomationReceiptTrustContext, type CovenAutomationReceiptVerification,
 } from './automations-receipt-verification.js';
+import {
+  FINITE_LOOKUP, finiteExpectation, type CovenFiniteRegistrationExpectation, type CovenFiniteRegistrationHistory,
+} from './automations-finite.js';
 import { historyCursor } from './automations-history.js';
 import type { CovenMissionCommandRequest } from './missions-commands.js';
 import type { CovenMissionGetRequest } from './missions-get.js';
@@ -491,6 +494,18 @@ export class CovenAutomationsClient {
     return await this.#read({ action: 'coven.automations.occurrence.get.v1', id }, options) as CovenAutomationOccurrenceResult;
   }
 
+  /** Recover one retained decision. This does not confirm, withdraw or renew a registration. */
+  async lookupFiniteRegistration(
+    expected: CovenFiniteRegistrationExpectation,
+    options: OperationOptions = {},
+  ): Promise<CovenFiniteRegistrationHistory> {
+    const owned = finiteExpectation(expected);
+    if (owned === undefined) return definitionReadFailure('invalid_options', 'automations.lookupFiniteRegistration');
+    return await this.#read(
+      { action: FINITE_LOOKUP, operation: owned.ticket.operation }, options, owned,
+    ) as CovenFiniteRegistrationHistory;
+  }
+
   async getReceipt(id: string, options: OperationOptions = {}): Promise<CovenAutomationReceiptResult> {
     return await this.#read({ action: 'coven.automations.receipt.get.v1', id }, options) as CovenAutomationReceiptResult;
   }
@@ -511,7 +526,8 @@ export class CovenAutomationsClient {
   async #read(
     request: CovenAutomationDefinitionReadRequest,
     options: OperationOptions,
-  ): Promise<CovenAutomationDefinitionList | CovenAutomationDefinition | CovenAutomationHealthResult | CovenAutomationRunsResult |
+    expected?: CovenFiniteRegistrationExpectation,
+  ): Promise<CovenFiniteRegistrationHistory | CovenAutomationDefinitionList | CovenAutomationDefinition | CovenAutomationHealthResult | CovenAutomationRunsResult |
     CovenAutomationOccurrencesResult | CovenAutomationOccurrenceHistoryPage | CovenAutomationOccurrenceResult |
     CovenAutomationRunResult | CovenAutomationRunHistoryPage | CovenAutomationReceiptResult | CovenAutomationEventPage> {
     const operation = request.action === 'coven.automations.definition.list.v1' ? 'automations.list'
@@ -521,6 +537,7 @@ export class CovenAutomationsClient {
       : request.action === 'coven.automations.occurrence.get.v1' ? 'automations.getOccurrence'
       : request.action === 'coven.automations.run.get.v1' ? 'automations.getRun'
       : request.action === 'coven.automations.run.history.v1' ? 'automations.runHistory'
+      : request.action === FINITE_LOOKUP ? 'automations.lookupFiniteRegistration'
       : request.action === 'coven.automations.receipt.get.v1' ? 'automations.getReceipt'
       : request.action === 'coven.automations.events.subscribe.v1' ? 'automations.events'
       : request.action === 'coven.automations.runs' ? 'automations.runs' : 'automations.get';
@@ -541,13 +558,15 @@ export class CovenAutomationsClient {
           const response = await this.#options.transport.capabilities(context);
           checkReadContext(context, operation);
           const advertised = decode(response.status, response.body);
-          if (advertised.status !== 'available' || !advertised.actions.includes(request.action)) {
+          if (advertised.status !== 'available' || !advertised.actions.includes(request.action) ||
+            (request.action === FINITE_LOOKUP && (advertised.policy !== 'allow' ||
+              advertised.actions.filter((action) => action === FINITE_LOOKUP).length !== 1))) {
             return definitionReadFailure('capability_unsupported', operation);
           }
           checkReadContext(context, operation);
           const result = await read(Object.freeze(request), context);
           checkReadContext(context, operation);
-          const decoded = decodeDefinitionRead(result.status, result.body, request, operation);
+          const decoded = decodeDefinitionRead(result.status, result.body, request, operation, expected);
           checkReadContext(context, operation);
           return decoded;
         },
