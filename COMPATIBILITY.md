@@ -47,6 +47,8 @@ Unknown fields and unsupported variants fail closed. See the
 
 The optional Automations `lookupFiniteRegistration()` read requires the exact owner-local advertisement from Coven `802c41946459271cc66cbae5f00c93261e6972e3`. Older producers fail with `capability_unsupported`. Custom transports that switch exhaustively on `CovenAutomationDefinitionReadRequest` must handle the added lookup variant or omit its advertisement. [Historical recovery](packages/coven/README.md#recover-a-finite-registration-decision) preserves uncertainty when the original binding is unavailable.
 
+The optional [Psyche check read](packages/coven/README.md#inspect-an-original-psyche-check) uses the existing `coven.automations.psyche.lookup.v1` action for the two-lane digest v2 profile only. The SDK reports `capability_unsupported` without the exact advertisement. Custom transports switching on `CovenAutomationDefinitionReadRequest` must handle this variant or omit that action. Historical producer verification requires the original packet digest and an independently trusted dispatch pin. Generic `getReceipt()`, `verifyReceipt()` and the released canary pin are unchanged.
+
 ## Deprecation
 
 An API planned for removal is documented as deprecated, receives a Changeset,

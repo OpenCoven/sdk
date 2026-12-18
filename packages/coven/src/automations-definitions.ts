@@ -20,6 +20,11 @@ import {
   FINITE_LOOKUP, FINITE_LOOKUP_MAX_BYTES, finiteHistory, finiteOperation,
   type CovenFiniteRegistrationExpectation, type CovenFiniteRegistrationHistory, type CovenFiniteRegistrationLookupRequest,
 } from './automations-finite.js';
+import {
+  CHECK_LOOKUP, CHECK_MAX_BYTES, checkHistory, checkKey,
+  type CovenPsycheCheckExpectation, type CovenPsycheCheckHistory, type CovenPsycheCheckRequest,
+} from './automations-psyche-check.js';
+import { CHECK_PROFILE } from './automations-psyche-outcome.js';
 import { missionGetBytes, type CovenMissionGetRequest } from './missions-get.js';
 
 /** Executable compatibility shape, not the normative rich AutomationDefinition. */
@@ -117,6 +122,7 @@ export type CovenAutomationDefinitionReadRequest =
   }
   | { readonly action: 'coven.automations.run.get.v1'; readonly id: string }
   | { readonly action: 'coven.automations.receipt.get.v1'; readonly id: string }
+  | CovenPsycheCheckRequest
   | CovenFiniteRegistrationLookupRequest
   | CovenAutomationEventsRequest;
 
@@ -125,6 +131,7 @@ export type CovenAutomationDefinitionReadRequest =
  * Capabilities, health and other narrow diagnostic reads retain their own cap. */
 export function definitionReadResponseLimit(action: string): number {
   switch (action) {
+    case CHECK_LOOKUP: return CHECK_MAX_BYTES;
     case FINITE_LOOKUP: return FINITE_LOOKUP_MAX_BYTES;
     case 'coven.automations.definition.list.v1':
     case 'coven.automations.runs': return 4_194_304;
@@ -179,6 +186,11 @@ export function definitionReadBytes(request: CovenAutomationDefinitionReadReques
   if (action === 'coven.automations.events.subscribe.v1') return eventsRequestBytes(request);
   if (action === 'coven.automations.mission.get.v1') return missionGetBytes(request);
   const keys = Reflect.ownKeys(descriptors);
+  if (action === CHECK_LOOKUP) {
+    const adoptionKey = own('adoptionKey');
+    if (keys.length !== 3 || own('profile') !== CHECK_PROFILE || !checkKey(adoptionKey)) return invalid();
+    return Buffer.from(JSON.stringify({ action, profile: CHECK_PROFILE, adoptionKey }));
+  }
   if (action === FINITE_LOOKUP) {
     const operation = own('operation');
     if (keys.length !== 2 || !finiteOperation(operation)) return invalid();
@@ -248,20 +260,27 @@ export function decodeDefinitionRead(
   bytes: Uint8Array,
   request: CovenAutomationDefinitionReadRequest,
   operation: string,
-  expected?: CovenFiniteRegistrationExpectation,
-): CovenFiniteRegistrationHistory | CovenAutomationDefinitionList | CovenAutomationDefinition | CovenAutomationHealthResult | CovenAutomationRunsResult |
+  expected?: CovenPsycheCheckExpectation | CovenFiniteRegistrationExpectation,
+): CovenPsycheCheckHistory | CovenFiniteRegistrationHistory | CovenAutomationDefinitionList | CovenAutomationDefinition | CovenAutomationHealthResult | CovenAutomationRunsResult |
   CovenAutomationOccurrencesResult | CovenAutomationOccurrenceHistoryPage | CovenAutomationOccurrenceResult |
   CovenAutomationRunResult | CovenAutomationRunHistoryPage | CovenAutomationReceiptResult | CovenAutomationEventPage {
   const invalid = (): never => definitionReadFailure('invalid_response', operation);
   let value: unknown;
   try {
-    value = parsePolicyJson(bytes, definitionReadResponseLimit(request.action), request.action === FINITE_LOOKUP);
+    value = parsePolicyJson(bytes, definitionReadResponseLimit(request.action), request.action === CHECK_LOOKUP || request.action === FINITE_LOOKUP);
   } catch {
     return invalid();
   }
   if (!object(value) || value.action !== request.action) return invalid();
+  if (request.action === CHECK_LOOKUP) {
+    if (expected === undefined || !('adoptionKey' in expected) || expected.adoptionKey !== request.adoptionKey ||
+      request.profile !== CHECK_PROFILE) return invalid();
+    const history = checkHistory(status, value, expected);
+    if (typeof history === 'string') return definitionReadFailure(history, operation);
+    return history ?? invalid();
+  }
   if (request.action === FINITE_LOOKUP) {
-    if (expected === undefined || expected.ticket.operation !== request.operation) return invalid();
+    if (expected === undefined || !('fingerprint' in expected) || expected.ticket.operation !== request.operation) return invalid();
     const history = finiteHistory(status, value, expected);
     if (history === 'authority_required') return definitionReadFailure(history, operation);
     return history ?? invalid();

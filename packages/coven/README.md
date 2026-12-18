@@ -88,7 +88,7 @@ Discovery runs once. Health and Automations reuse that exact endpoint, security
 provider, and platform dependencies. Construction sends no health, capability,
 or action request. Each later request authenticates its own connection.
 The `unix`/`windows` health response-limit options still apply only to health;
-Automations bounds definition inventories and compatibility run lists at 4 MiB, individual definition/run reads and event pages at 1 MiB, and paged occurrence/run histories at 256 KiB. Finite registration lookups allow 64 KiB. Capabilities, health, receipts and other narrow responses retain their 16 KiB limit. Both injected-client decoding and authenticated Unix/Windows sockets enforce the same action-specific budgets. Oversized responses fail explicitly without partial results or fallback; accepted bytes still undergo the existing schema, duplicate-key, correlation and UTF-8 checks.
+Automations bounds definition inventories and compatibility run lists at 4 MiB, individual definition/run reads and event pages at 1 MiB, and paged occurrence/run histories and Psyche check lookups at 256 KiB. Finite registration lookups allow 64 KiB. Capabilities, health, receipts and other narrow responses retain their 16 KiB limit. Both injected-client decoding and authenticated Unix/Windows sockets enforce the same action-specific budgets. Oversized responses fail explicitly without partial results or fallback; accepted bytes still undergo the existing schema, duplicate-key, correlation and UTF-8 checks.
 
 `client.automations` is `CovenAutomationsClient | undefined`.
 `client.requireAutomations()` returns that same namespace or throws
@@ -139,11 +139,12 @@ does not poll or activate Automations.
 | `occurrenceHistory()`, `iterateOccurrenceHistory()` | Keyset-paged diagnostic reads | Same actions and decoders |
 | `runHistory()`, `iterateRunHistory()` | Keyset-paged diagnostic reads | Same actions and decoders |
 | `getReceipt()` | Public/operational receipt result | Same result and privacy checks |
+| `lookupPsycheCheck()` | Historical v2 digest attempt | Same signed evidence checks |
 | `lookupFiniteRegistration()` | Historical decision | Same wire request and projection |
 | `events()`, `subscribe()` | Bounded domain event pages | Same pages and cancellation |
 | Normal/discovered client and `sdk.coven` | Explicit opt-in | Explicit opt-in |
 | `createDraft()`, `revise()`, `activate()`, `pause()`, `disable()`, `tombstone()` | Definition and lifecycle command envelopes | Same envelope and decoder |
-| TCP fallback, run/cancel/retry commands, independent receipt authentication | Not supported | Not supported |
+| TCP fallback, run/cancel/retry commands, generic receipt authentication | Not supported | Not supported |
 
 Windows requires a current-user SID, owner-only ACL, nonempty pipe identity,
 positive server PID, and process creation time before connecting. Before any
@@ -208,7 +209,7 @@ Each read refreshes the capability advertisement and requires its exact action. 
 
 The built-in Unix and Windows transports send only allowlisted read actions to `POST /api/v1/actions` through this hook. They authenticate each connection, including the capability request, under one deadline and cancellation scope. Lifecycle commands use the separate `sendCommand` hook described under [Lifecycle commands](#lifecycle-commands). Routine IDs are trimmed as the producer does. The SDK rejects malformed Unicode and IDs over 4,096 UTF-8 bytes. Responses have action-specific byte limits and a 16-level JSON bound. Duplicate keys, invalid Unicode and oversized catalogs fail closed. The inventory has no pagination contract.
 
-Canonical diagnostic rejections become `action_rejected`. Malformed or crossed replies become `invalid_response`. Errors omit daemon reasons and payloads. Finite registration and receipt reads use the typed rejection contracts described below. Capability advertisement and transport authentication do not establish receipt authenticity or runtime authority.
+Canonical diagnostic rejections become `action_rejected`. Malformed or crossed replies become `invalid_response`. Errors omit daemon reasons and payloads. Finite registration, Psyche check and receipt reads use the typed rejection contracts described below. Capability advertisement and transport authentication do not establish receipt authenticity or runtime authority.
 
 Definition-read source authority is Coven
 [`c56c2e2f10329c05df9273ac48914cf6b7ebb410`](https://github.com/OpenCoven/coven/tree/c56c2e2f10329c05df9273ac48914cf6b7ebb410):
@@ -330,6 +331,37 @@ A pending decision may have passed its deadline. A historical registration prove
 A missing action fails with `capability_unsupported`. A missing or inaccessible record returns the same `authority_required` error. A crossed or malformed reply produces `invalid_response`. Preserve an unresolved outcome on any failure. No error permits a fresh operation or an automatic retry.
 
 The wire contract follows [Coven #2221](https://github.com/OpenCoven/coven/blob/802c41946459271cc66cbae5f00c93261e6972e3/crates/coven-cli/src/automations/psyche_bridge/finite/acceptance.rs) and the [Threads event digest](https://github.com/OpenCoven/coven-threads/blob/7a3633bc4c134fe2c3dfbd11fefbc93d67d4a97c/crates/coven-threads-core/src/automation_authority/canonical.rs). This optional read leaves the released daemon canary pin unchanged.
+
+### Inspect an original Psyche check
+
+Use `lookupPsycheCheck()` only if you already have the original admission and a trusted public pin for its dispatch authority. The pin includes the producer instance, role, key ID, proof reference, hex Ed25519 SPKI public key and validity window. Obtain that trust record independently and keep its revocation data current. Never derive the expected digest or choose a trusted key from a lookup reply.
+
+```ts
+import type { CovenPsycheCheckExpectation } from '@opencoven/coven-client';
+
+const check: CovenPsycheCheckExpectation = {
+  adoptionKey: admission.adoptionKey,
+  expectedAttemptId: admission.attemptId,
+  expectedPrincipalId: admission.principalId,
+  expectedAutomationId: admission.automationId,
+  expectedRevision: admission.automationRevision,
+  expectedPacketDigest: admission.packetDigest,
+  pin: trustedDispatchPin,
+};
+const observation = await automations.lookupPsycheCheck(check, { signal, timeoutMs: 5_000 });
+if (observation.status === 'settled') {
+  // A historical producer result for this attempt only.
+  console.log(observation.outcome);
+}
+```
+
+Use the definition revision and the SHA-256 digest of the entire original packet, including its signed binding and invocation. Hash the RFC 8785 canonical UTF-8 bytes and prefix the lowercase hex digest with `sha256:`. The client checks the original decision and any terminal receipt against the supplied key’s validity interval. An unrevoked historical key can cover those timestamps after rotation. Any reported revocation fails closed.
+
+Each read requires the exact owner-local `coven.automations.psyche.lookup.v1` advertisement. Only that action, the fixed `coven.psyche.two-lane-digest.v2` profile and the adoption key cross the wire in the request. A settled response repeats the packet and can exceed 64 KiB with escaped inputs, so this action has a 256 KiB limit. The client verifies the dispatch authority’s binding and invocation signatures, then checks any receipt evidence signature, receipt and result digests, worker assignments and verifier dependency. It returns a frozen summary without the input, workers or proofs. Independent verification of host execution still requires Psyche’s local evidence.
+
+A signed admission without a receipt yields `unsettled`. A settled result records either `succeeded` or `expectation_mismatch`. Preserve uncertainty on `not_found`, `authority_required`, `capability_unsupported`, `invalid_response` or interruption. Never infer permission to retry. The packet omits the finite registration ticket and fingerprint. This method cannot associate the attempt with a registration, infer a charge or establish current eligibility.
+
+The contract follows the [Coven lookup](https://github.com/OpenCoven/coven/blob/802c41946459271cc66cbae5f00c93261e6972e3/crates/coven-cli/src/automations/psyche_bridge.rs), [terminal outcome](https://github.com/OpenCoven/coven/blob/802c41946459271cc66cbae5f00c93261e6972e3/docs/API-CONTRACT.md#two-lane-terminal-failure) and [Psyche verifier](https://github.com/OpenCoven/psyche/tree/1835fcf1925544bfa8b1604048de2ffe8b496872/crates/psyche-coven/src/automation).
 
 ### Receipt retrieval
 

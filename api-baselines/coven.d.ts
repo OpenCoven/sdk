@@ -175,6 +175,50 @@ type CovenFiniteRegistrationHistory = {
     readonly status: 'withdrawn';
 });
 
+declare const CHECK_PROFILE = "coven.psyche.two-lane-digest.v2";
+
+declare const CHECK_LOOKUP = "coven.automations.psyche.lookup.v1";
+interface CovenPsycheCheckRequest {
+    readonly action: typeof CHECK_LOOKUP;
+    readonly profile: typeof CHECK_PROFILE;
+    readonly adoptionKey: string;
+}
+/** Public verification pin provisioned independently from the lookup response. */
+interface CovenPsycheCheckPin {
+    readonly producerInstance: string;
+    readonly role: 'dispatch-authority';
+    readonly keyId: string;
+    readonly proofRef: string;
+    readonly publicKeyDerHex: string;
+    readonly validFrom: string;
+    readonly validUntil: string | null;
+    readonly revokedAt: string | null;
+}
+/** Original admission identifiers, complete canonical packet digest and separately trusted signer. */
+interface CovenPsycheCheckExpectation {
+    readonly adoptionKey: string;
+    readonly expectedAttemptId: string;
+    readonly expectedPrincipalId: string;
+    readonly expectedAutomationId: string;
+    readonly expectedRevision: number;
+    readonly expectedPacketDigest: string;
+    readonly pin: CovenPsycheCheckPin;
+}
+/** Producer history only. An unsettled attempt is unresolved, and no agreement association is implied. */
+type CovenPsycheCheckHistory = {
+    readonly historical: true;
+    readonly automationId: string;
+    readonly revision: number;
+    readonly attemptId: string;
+} & ({
+    readonly status: 'unsettled';
+} | {
+    readonly status: 'settled';
+    readonly receiptId: string;
+    readonly producedAt: string;
+    readonly outcome: 'succeeded' | 'expectation_mismatch';
+});
+
 /**
  * The daemon's projection of a mission (OpenCoven/coven#1313). `submitted`
  * and `acknowledged` are client states and never appear here.
@@ -915,7 +959,7 @@ type CovenAutomationDefinitionReadRequest = {
 } | {
     readonly action: 'coven.automations.receipt.get.v1';
     readonly id: string;
-} | CovenFiniteRegistrationLookupRequest | CovenAutomationEventsRequest;
+} | CovenPsycheCheckRequest | CovenFiniteRegistrationLookupRequest | CovenAutomationEventsRequest;
 
 interface CovenAutomationVariant {
     readonly variant: string;
@@ -1027,6 +1071,8 @@ declare class CovenAutomationsClient {
     /** One run and its attempts by run id, read from one producer snapshot. */
     getRun(runId: string, options?: OperationOptions): Promise<CovenAutomationRunResult>;
     getOccurrence(id: string, options?: OperationOptions): Promise<CovenAutomationOccurrenceResult>;
+    /** Read one original v2 digest admission and, if settled, the signed producer outcome. */
+    lookupPsycheCheck(expected: CovenPsycheCheckExpectation, options?: OperationOptions): Promise<CovenPsycheCheckHistory>;
     /** Recover one retained decision. This does not confirm, withdraw or renew a registration. */
     lookupFiniteRegistration(expected: CovenFiniteRegistrationExpectation, options?: OperationOptions): Promise<CovenFiniteRegistrationHistory>;
     getReceipt(id: string, options?: OperationOptions): Promise<CovenAutomationReceiptResult>;
@@ -1543,4 +1589,4 @@ declare class CovenMissionsClient {
 }
 declare function createCovenMissionsClient(options: CovenMissionsClientOptions): CovenMissionsClient;
 
-export { COVEN_DAEMON_PROTOCOL, COVEN_SESSION_POLICY_CONTRACT, COVEN_SESSION_POLICY_PROFILE, type CovenAutomationAttempt, type CovenAutomationCapabilities, type CovenAutomationCapabilityProfile, type CovenAutomationCommandCommitted, type CovenAutomationCommandContext, type CovenAutomationCommandName, type CovenAutomationCommandRejected, type CovenAutomationCommandReplayed, type CovenAutomationCommandRequest, type CovenAutomationCommandResult, type CovenAutomationDefinition, type CovenAutomationDefinitionCommand, type CovenAutomationDefinitionDigestResult, type CovenAutomationDefinitionDocument, type CovenAutomationDefinitionList, type CovenAutomationDefinitionReadRequest, type CovenAutomationDraftInput, type CovenAutomationEvent, type CovenAutomationEventIntegrity, type CovenAutomationEventPage, type CovenAutomationEventReduction, type CovenAutomationEventStream, type CovenAutomationEventsOptions, type CovenAutomationEventsRequest, type CovenAutomationHealth, type CovenAutomationHealthResult, type CovenAutomationHistoryCursor, type CovenAutomationLifecycleCommand, type CovenAutomationLifecycleOptions, type CovenAutomationListOptions, type CovenAutomationOccurrence, type CovenAutomationOccurrenceDetail, type CovenAutomationOccurrenceHistoryOptions, type CovenAutomationOccurrenceHistoryPage, type CovenAutomationOccurrenceResult, type CovenAutomationOccurrenceRun, type CovenAutomationOccurrenceView, type CovenAutomationOccurrencesOptions, type CovenAutomationOccurrencesResult, type CovenAutomationProjectionJson, type CovenAutomationReceipt, type CovenAutomationReceiptDigest, type CovenAutomationReceiptReadVerification, type CovenAutomationReceiptResult, type CovenAutomationReceiptTrustContext, type CovenAutomationReceiptVerification, type CovenAutomationReceiptVerificationCheck, type CovenAutomationReceiptVerificationReason, type CovenAutomationRevisionInput, type CovenAutomationRoutine, type CovenAutomationRun, type CovenAutomationRunCancellation, type CovenAutomationRunHistoryOptions, type CovenAutomationRunHistoryPage, type CovenAutomationRunResult, type CovenAutomationRunsOptions, type CovenAutomationRunsResult, type CovenAutomationVariant, CovenAutomationsClient, type CovenAutomationsClientOptions, type CovenAutomationsTransport, type CovenAutomationsUnixTransportOptions, type CovenAutomationsWindowsTransportOptions, CovenClient, CovenClientError, type CovenClientOptions, type CovenConnectedSocket, type CovenDaemonFailure, CovenDaemonResponseError, type CovenDiscoveredClientOptions, type CovenDiscoveredEndpoint, type CovenDiscoveredUnixClientOptions, type CovenDiscoveredUnixTransportOptions, type CovenDiscoveredWindowsClientOptions, type CovenDiscoveredWindowsTransportOptions, type CovenDiscoveryDependencies, type CovenDiscoveryFileIdentity, type CovenDiscoverySource, type CovenEndpointFreshness, type CovenEndpointOwner, type CovenExecFile, type CovenExecFileError, type CovenExecFileOptions, type CovenExecutableResolver, type CovenFiniteRegistrationExpectation, type CovenFiniteRegistrationHistory, type CovenFiniteRegistrationLookupRequest, type CovenHealth, type CovenHealthResponse, type CovenHealthTransportLimits, type CovenIpcDiagnostics, CovenIpcError, type CovenIpcErrorCode, type CovenMetadataFileHandle, type CovenMissionArtifact, type CovenMissionAttempt, type CovenMissionCancelResult, type CovenMissionCancellation, type CovenMissionCommandEnvelope, type CovenMissionCommandOptions, type CovenMissionCommandRequest, CovenMissionContextMismatch, type CovenMissionEnvelopeRef, CovenMissionError, type CovenMissionFamiliarRef, type CovenMissionGetRequest, type CovenMissionReason, type CovenMissionResult, type CovenMissionState, type CovenMissionSubmitInput, type CovenMissionSubmitResult, CovenMissionUncertain, type CovenMissionUsage, type CovenMissionView, type CovenMissionWatchOptions, CovenMissionsClient, type CovenMissionsClientOptions, type CovenRestrictedLaunchRequest, CovenSessionPolicyClient, type CovenSessionPolicyClientOptions, type CovenSessionPolicyDelivery, type CovenSessionPolicyDiscovery, CovenSessionPolicyError, type CovenSessionPolicyErrorCode, type CovenSessionPolicyRefusal, type CovenSessionPolicyTransport, type CovenSessionPolicyTransportRequest, type CovenSessionPolicyTransportResponse, type CovenSessionPolicyUnixTransportOptions, type CovenSocket, type CovenSocketConnector, type CovenTransport, type CovenTransportSecurityProvider, type CovenUnixFileIdentity, type CovenUnixPeerIdentity, type CovenUnixPeerIdentityAdapter, type CovenUnixTransportDependencies, type CovenUnixTransportOptions, type CovenUnixTransportSecurityProvider, type CovenWindowsFileTrustValidator, type CovenWindowsPipeIdentity, type CovenWindowsPipeOwnershipAdapter, type CovenWindowsTransportDependencies, type CovenWindowsTransportOptions, type CovenWindowsTransportSecurityProvider, type DiscoverCovenEndpointOptions, computeDefinitionDigest, createCovenAutomationsClient, createCovenAutomationsUnixTransport, createCovenAutomationsWindowsTransport, createCovenClient, createCovenMissionsClient, createCovenSessionPolicyClient, createCovenSessionPolicyUnixTransport, createCovenUnixTransport, createCovenWindowsTransport, createDiscoveredCovenClient, discoverCovenEndpoint, isCovenClientError, isCovenDaemonResponseError, isCovenIpcError, isCovenSessionPolicyError, normalizeCovenError, reduceAutomationEvents, verifyEventIntegrity, verifyReceipt };
+export { COVEN_DAEMON_PROTOCOL, COVEN_SESSION_POLICY_CONTRACT, COVEN_SESSION_POLICY_PROFILE, type CovenAutomationAttempt, type CovenAutomationCapabilities, type CovenAutomationCapabilityProfile, type CovenAutomationCommandCommitted, type CovenAutomationCommandContext, type CovenAutomationCommandName, type CovenAutomationCommandRejected, type CovenAutomationCommandReplayed, type CovenAutomationCommandRequest, type CovenAutomationCommandResult, type CovenAutomationDefinition, type CovenAutomationDefinitionCommand, type CovenAutomationDefinitionDigestResult, type CovenAutomationDefinitionDocument, type CovenAutomationDefinitionList, type CovenAutomationDefinitionReadRequest, type CovenAutomationDraftInput, type CovenAutomationEvent, type CovenAutomationEventIntegrity, type CovenAutomationEventPage, type CovenAutomationEventReduction, type CovenAutomationEventStream, type CovenAutomationEventsOptions, type CovenAutomationEventsRequest, type CovenAutomationHealth, type CovenAutomationHealthResult, type CovenAutomationHistoryCursor, type CovenAutomationLifecycleCommand, type CovenAutomationLifecycleOptions, type CovenAutomationListOptions, type CovenAutomationOccurrence, type CovenAutomationOccurrenceDetail, type CovenAutomationOccurrenceHistoryOptions, type CovenAutomationOccurrenceHistoryPage, type CovenAutomationOccurrenceResult, type CovenAutomationOccurrenceRun, type CovenAutomationOccurrenceView, type CovenAutomationOccurrencesOptions, type CovenAutomationOccurrencesResult, type CovenAutomationProjectionJson, type CovenAutomationReceipt, type CovenAutomationReceiptDigest, type CovenAutomationReceiptReadVerification, type CovenAutomationReceiptResult, type CovenAutomationReceiptTrustContext, type CovenAutomationReceiptVerification, type CovenAutomationReceiptVerificationCheck, type CovenAutomationReceiptVerificationReason, type CovenAutomationRevisionInput, type CovenAutomationRoutine, type CovenAutomationRun, type CovenAutomationRunCancellation, type CovenAutomationRunHistoryOptions, type CovenAutomationRunHistoryPage, type CovenAutomationRunResult, type CovenAutomationRunsOptions, type CovenAutomationRunsResult, type CovenAutomationVariant, CovenAutomationsClient, type CovenAutomationsClientOptions, type CovenAutomationsTransport, type CovenAutomationsUnixTransportOptions, type CovenAutomationsWindowsTransportOptions, CovenClient, CovenClientError, type CovenClientOptions, type CovenConnectedSocket, type CovenDaemonFailure, CovenDaemonResponseError, type CovenDiscoveredClientOptions, type CovenDiscoveredEndpoint, type CovenDiscoveredUnixClientOptions, type CovenDiscoveredUnixTransportOptions, type CovenDiscoveredWindowsClientOptions, type CovenDiscoveredWindowsTransportOptions, type CovenDiscoveryDependencies, type CovenDiscoveryFileIdentity, type CovenDiscoverySource, type CovenEndpointFreshness, type CovenEndpointOwner, type CovenExecFile, type CovenExecFileError, type CovenExecFileOptions, type CovenExecutableResolver, type CovenFiniteRegistrationExpectation, type CovenFiniteRegistrationHistory, type CovenFiniteRegistrationLookupRequest, type CovenHealth, type CovenHealthResponse, type CovenHealthTransportLimits, type CovenIpcDiagnostics, CovenIpcError, type CovenIpcErrorCode, type CovenMetadataFileHandle, type CovenMissionArtifact, type CovenMissionAttempt, type CovenMissionCancelResult, type CovenMissionCancellation, type CovenMissionCommandEnvelope, type CovenMissionCommandOptions, type CovenMissionCommandRequest, CovenMissionContextMismatch, type CovenMissionEnvelopeRef, CovenMissionError, type CovenMissionFamiliarRef, type CovenMissionGetRequest, type CovenMissionReason, type CovenMissionResult, type CovenMissionState, type CovenMissionSubmitInput, type CovenMissionSubmitResult, CovenMissionUncertain, type CovenMissionUsage, type CovenMissionView, type CovenMissionWatchOptions, CovenMissionsClient, type CovenMissionsClientOptions, type CovenPsycheCheckExpectation, type CovenPsycheCheckHistory, type CovenPsycheCheckPin, type CovenPsycheCheckRequest, type CovenRestrictedLaunchRequest, CovenSessionPolicyClient, type CovenSessionPolicyClientOptions, type CovenSessionPolicyDelivery, type CovenSessionPolicyDiscovery, CovenSessionPolicyError, type CovenSessionPolicyErrorCode, type CovenSessionPolicyRefusal, type CovenSessionPolicyTransport, type CovenSessionPolicyTransportRequest, type CovenSessionPolicyTransportResponse, type CovenSessionPolicyUnixTransportOptions, type CovenSocket, type CovenSocketConnector, type CovenTransport, type CovenTransportSecurityProvider, type CovenUnixFileIdentity, type CovenUnixPeerIdentity, type CovenUnixPeerIdentityAdapter, type CovenUnixTransportDependencies, type CovenUnixTransportOptions, type CovenUnixTransportSecurityProvider, type CovenWindowsFileTrustValidator, type CovenWindowsPipeIdentity, type CovenWindowsPipeOwnershipAdapter, type CovenWindowsTransportDependencies, type CovenWindowsTransportOptions, type CovenWindowsTransportSecurityProvider, type DiscoverCovenEndpointOptions, computeDefinitionDigest, createCovenAutomationsClient, createCovenAutomationsUnixTransport, createCovenAutomationsWindowsTransport, createCovenClient, createCovenMissionsClient, createCovenSessionPolicyClient, createCovenSessionPolicyUnixTransport, createCovenUnixTransport, createCovenWindowsTransport, createDiscoveredCovenClient, discoverCovenEndpoint, isCovenClientError, isCovenDaemonResponseError, isCovenIpcError, isCovenSessionPolicyError, normalizeCovenError, reduceAutomationEvents, verifyEventIntegrity, verifyReceipt };
