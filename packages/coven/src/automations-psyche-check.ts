@@ -79,7 +79,7 @@ function validAt(pin: CovenPsycheCheckPin, at: unknown): at is string {
   return instant(at) && Date.parse(at) <= Date.now() && pin.validFrom <= at && (pin.validUntil === null || at < pin.validUntil);
 }
 
-function authentic(value: Record<string, unknown>, domain: string, pin: CovenPsycheCheckPin): boolean {
+export function authentic(value: Record<string, unknown>, domain: string, pin: CovenPsycheCheckPin): boolean {
   const { authentication: auth, integrity, ...body } = value;
   if (!object(auth) || Object.keys(auth).length !== 5 || auth.method !== 'ed25519' ||
     auth.keyId !== pin.keyId || auth.proofRef !== pin.proofRef || typeof auth.signature !== 'string' ||

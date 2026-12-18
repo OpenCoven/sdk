@@ -55,6 +55,8 @@ The optional [finite subject observation](packages/coven/README.md#observe-a-fin
 
 The optional [Psyche check read](packages/coven/README.md#inspect-an-original-psyche-check) uses the existing `coven.automations.psyche.lookup.v1` action for the two-lane digest v2 profile only. The SDK reports `capability_unsupported` without the exact advertisement. Custom transports switching on `CovenAutomationDefinitionReadRequest` must handle this variant or omit that action. Historical producer verification requires the original packet digest and an independently trusted dispatch pin. Generic `getReceipt()`, `verifyReceipt()` and the released canary pin are unchanged.
 
+The optional [disposable report lookup](packages/coven/README.md#verify-a-disposable-report-sample) requires the exact owner-local `coven.automations.psyche.report.lookup.v1` action. Exhaustive custom transports must handle this read variant or omit its advertisement. The existing two-field `lookupPsycheCheck()` response is unchanged. Unsupported daemons cause no fallback or command.
+
 ## Deprecation
 
 An API planned for removal is documented as deprecated, receives a Changeset,

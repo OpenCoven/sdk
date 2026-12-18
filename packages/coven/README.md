@@ -140,6 +140,7 @@ does not poll or activate Automations.
 | `runHistory()`, `iterateRunHistory()` | Keyset-paged diagnostic reads | Same actions and decoders |
 | `getReceipt()` | Public/operational receipt result | Same result and privacy checks |
 | `lookupPsycheCheck()` | Historical v2 digest attempt | Same signed evidence checks |
+| `lookupPsycheReport()` | Original signed disposable sample and any settled check | Same evidence checks when advertised |
 | `lookupFiniteRegistration()` | Historical decision | Same wire request and projection |
 | `getFiniteRegistrationStatus()` | Confirmed registration and independent allowances | Same wire request and projection |
 | `observeFiniteSubject()` | Private unsigned inputs for a new finite intent | Same request when advertised |
@@ -445,6 +446,28 @@ Each read requires the exact owner-local `coven.automations.psyche.lookup.v1` ad
 A signed admission without a receipt yields `unsettled`. A settled result records either `succeeded` or `expectation_mismatch`. Preserve uncertainty on `not_found`, `authority_required`, `capability_unsupported`, `invalid_response` or interruption. Never infer permission to retry. The packet omits the finite registration ticket and fingerprint. This method cannot associate the attempt with a registration, infer a charge or establish current eligibility.
 
 The contract follows the [Coven lookup](https://github.com/OpenCoven/coven/blob/802c41946459271cc66cbae5f00c93261e6972e3/crates/coven-cli/src/automations/psyche_bridge.rs), [terminal outcome](https://github.com/OpenCoven/coven/blob/802c41946459271cc66cbae5f00c93261e6972e3/docs/API-CONTRACT.md#two-lane-terminal-failure) and [Psyche verifier](https://github.com/OpenCoven/psyche/tree/1835fcf1925544bfa8b1604048de2ffe8b496872/crates/psyche-coven/src/automation).
+
+### Verify a disposable report sample
+
+Use `lookupPsycheReport()` for an original admission under the disposable report profile. Supply the complete check expectation above, including the original packet digest, owner binding and independently trusted dispatch key. Also supply the approved agreement fingerprint and exact agreement revision from 1 through 32. Use independently retained values. Copying fields out of an untrusted answer cannot establish those bindings.
+
+```ts
+const sample = await automations.lookupPsycheReport({
+  ...check,
+  expectedFingerprint: agreement.fingerprint,
+  expectedAgreementRevision: agreement.revision,
+}, { signal, timeoutMs: 5_000 });
+
+if (sample.status === 'settled') {
+  showHistoricalResult(sample.reportRevision, sample.sourceDigest, sample.outcome);
+} else {
+  showUnresolvedAttempt(sample.attemptId);
+}
+```
+
+Only the exact owner-local `coven.automations.psyche.report.lookup.v1` action, `coven.psyche.disposable-report.v1` profile, adoption key and agreement fingerprint go on the wire. The SDK verifies the original v2 admission, any settlement and the [separate report signature](https://github.com/OpenCoven/coven/blob/1307bb8c032ebd2d7f1d4584bca99fe1fa48ec8d/crates/coven-cli/src/automations/psyche_bridge/report.rs) against the original dispatch key. It reconstructs the [canonical report](https://github.com/OpenCoven/coven/blob/1307bb8c032ebd2d7f1d4584bca99fe1fa48ec8d/crates/coven-cli/src/automations/contract/psyche/report_input.rs) from the sampled outcome, claimed dependency digest and revision. The producer limits that source to 4,096 UTF-8 bytes and permits only safe integers with a nonempty outcome object at depth zero and all descendants at depth 15 or less. The SDK separately bounds the whole wire reply to 256 KiB.
+
+`revision` names the original automation definition. `agreementRevision` selects the approved terms and `reportRevision` identifies the sample. Two checks can inspect the same source revision. Use the original attempt ID and packet digest to distinguish them. `reportedDependencies` records what the reporter claimed. A valid signature cannot establish that the underlying dependencies were current or complete. A settled `expectation_mismatch` records only that attempt’s result. An `unsettled` admission, `not_found` or `authority_required` leaves the answer unresolved. Missing support yields `capability_unsupported` without another lookup. No read establishes current eligibility, restoration or repair authority.
 
 ### Receipt retrieval
 

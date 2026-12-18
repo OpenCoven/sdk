@@ -21,7 +21,9 @@ import eventVectors from '../packages/coven/fixtures/automations-events-v1/event
 
 import { envelope as inspectionEnvelope, inspectAction, inspection, selection } from './helpers/finite-inspection.js';
 import { subjectAction, subjectEnvelope, subjectRecord, subjectSelection } from './helpers/finite-subject.js';
-import { checkAction, checkFixture, checkProfile } from './helpers/psyche-check.js';
+import {
+  checkAction, checkFixture, checkProfile, reportAction, reportFixture, reportProfile,
+} from './helpers/psyche-check.js';
 
 const receiptAction = 'coven.automations.receipt.get.v1';
 const receiptResult = {
@@ -261,6 +263,24 @@ describe.each(['unix', 'windows'] as const)('%s Automations parity', (platform) 
     });
     expect(sockets[1]?.writes[0]?.split('\r\n\r\n')[1]).toBe(JSON.stringify({ action: subjectAction, ...subjectSelection }));
     await expect(client.observeFiniteSubject(subjectSelection)).rejects.toMatchObject({ code: 'body_limit' });
+    expect(sockets).toHaveLength(4);
+  });
+
+  test.skipIf(platform === 'unix' && process.platform === 'win32')('bounds signed report evidence separately from the original lookup', async () => {
+    const { client, configure, sockets } = setup(platform);
+    const { expected, envelope } = reportFixture();
+    const body = JSON.stringify(envelope);
+    configure.mockImplementation((socket, index) => {
+      socket.response = index % 2 === 0 ? Buffer.from(JSON.stringify(advertisement([reportAction])))
+        : Buffer.from(body.padEnd(index === 1 ? 262_144 : 262_145));
+    });
+    await expect(client.lookupPsycheReport(expected)).resolves.toMatchObject({
+      historical: true, outcome: 'succeeded', agreementRevision: 2, reportRevision: 7,
+    });
+    expect(sockets[1]?.writes[0]?.split('\r\n\r\n')[1]).toBe(JSON.stringify({
+      action: reportAction, profile: reportProfile, adoptionKey: expected.adoptionKey, expectedFingerprint: expected.expectedFingerprint,
+    }));
+    await expect(client.lookupPsycheReport(expected)).rejects.toMatchObject({ code: 'body_limit' });
     expect(sockets).toHaveLength(4);
   });
 

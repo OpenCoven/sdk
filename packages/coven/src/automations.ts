@@ -23,6 +23,9 @@ import {
 } from './automations-psyche-check.js';
 import { CHECK_PROFILE } from './automations-psyche-outcome.js';
 import {
+  REPORT_LOOKUP, REPORT_PROFILE, reportExpectation, type CovenPsycheReportExpectation, type CovenPsycheReportHistory,
+} from './automations-psyche-report.js';
+import {
   FINITE_INSPECT, inspectionRequest, type CovenFiniteRegistrationInspection, type CovenFiniteRegistrationSelection,
 } from './automations-finite-inspection.js';
 import {
@@ -520,6 +523,18 @@ export class CovenAutomationsClient {
     ) as CovenPsycheCheckHistory;
   }
 
+  /** Verify the retained disposable sample and any signed result against the original admission and agreement. */
+  async lookupPsycheReport(
+    expected: CovenPsycheReportExpectation,
+    options: OperationOptions = {},
+  ): Promise<CovenPsycheReportHistory> {
+    const owned = reportExpectation(expected);
+    if (owned === undefined) return definitionReadFailure('invalid_options', 'automations.lookupPsycheReport');
+    return await this.#read({
+      action: REPORT_LOOKUP, profile: REPORT_PROFILE, adoptionKey: owned.adoptionKey, expectedFingerprint: owned.expectedFingerprint,
+    }, options, owned) as CovenPsycheReportHistory;
+  }
+
   /** Recover one retained decision. This does not confirm, withdraw or renew a registration. */
   async lookupFiniteRegistration(
     expected: CovenFiniteRegistrationExpectation,
@@ -585,8 +600,10 @@ export class CovenAutomationsClient {
   async #read(
     request: CovenAutomationDefinitionReadRequest,
     options: OperationOptions,
-    expected?: CovenPsycheCheckExpectation | CovenFiniteRegistrationExpectation | CovenFiniteRegistrationStatusExpectation,
-  ): Promise<CovenPsycheCheckHistory | CovenFiniteRegistrationHistory | CovenFiniteRegistrationStatus | CovenFiniteRegistrationInspection |
+    expected?: CovenPsycheCheckExpectation | CovenPsycheReportExpectation | CovenFiniteRegistrationExpectation |
+      CovenFiniteRegistrationStatusExpectation,
+  ): Promise<CovenPsycheCheckHistory | CovenPsycheReportHistory | CovenFiniteRegistrationHistory |
+    CovenFiniteRegistrationStatus | CovenFiniteRegistrationInspection |
     CovenFiniteSubjectObservation |
     CovenAutomationDefinitionList | CovenAutomationDefinition | CovenAutomationHealthResult | CovenAutomationRunsResult |
     CovenAutomationOccurrencesResult | CovenAutomationOccurrenceHistoryPage | CovenAutomationOccurrenceResult |
@@ -599,6 +616,7 @@ export class CovenAutomationsClient {
       : request.action === 'coven.automations.run.get.v1' ? 'automations.getRun'
       : request.action === 'coven.automations.run.history.v1' ? 'automations.runHistory'
       : request.action === CHECK_LOOKUP ? 'automations.lookupPsycheCheck'
+      : request.action === REPORT_LOOKUP ? 'automations.lookupPsycheReport'
       : request.action === FINITE_LOOKUP ? 'automations.lookupFiniteRegistration'
       : request.action === FINITE_INSPECT ? 'automations.inspectFiniteRegistration'
       : request.action === FINITE_SUBJECT ? 'automations.observeFiniteSubject'
