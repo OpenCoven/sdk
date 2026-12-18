@@ -73,20 +73,36 @@ export function statusExpectation(input: unknown): CovenFiniteRegistrationStatus
   return { ...fields, expectedAutomationId, expectedRevision, expectedStartMs, expectedExpiryMs, expectedCheckLimit, expectedRepairLimit };
 }
 
-function budget(input: unknown, limit: number): CovenFiniteRegistrationBudget | undefined {
-  if (!object(input) || Object.keys(input).length !== 3 || input.limit !== limit ||
-    !integer(input.spent, 0, limit) || input.remaining !== limit - input.spent) return;
-  return Object.freeze({ limit, spent: input.spent, remaining: input.remaining });
+function budget(input: unknown, minimum: number, expected?: number): CovenFiniteRegistrationBudget | undefined {
+  if (!object(input) || Object.keys(input).length !== 3 || !integer(input.limit, minimum, 4_294_967_295) ||
+    (expected !== undefined && input.limit !== expected) ||
+    !integer(input.spent, 0, input.limit) || input.remaining !== input.limit - input.spent) return;
+  return Object.freeze({ limit: input.limit, spent: input.spent, remaining: input.remaining });
 }
 
 function consistentState(
-  state: unknown, observed: number, expected: CovenFiniteRegistrationStatusExpectation, checks: CovenFiniteRegistrationBudget,
+  state: unknown, observed: number, start: number, expiry: number, checks: CovenFiniteRegistrationBudget,
 ): state is CovenFiniteRegistrationStatus['status'] {
   // Validate precedence at the producer's observation time, never at the SDK's local clock.
   if (state === 'revoked' || state === 'superseded') return true;
-  if (observed >= expected.expectedExpiryMs) return state === 'expired';
-  if (observed < expected.expectedStartMs) return state === 'not_started';
+  if (observed >= expiry) return state === 'expired';
+  if (observed < start) return state === 'not_started';
   return state === 'paused' || state === 'blocked' || state === (checks.remaining === 0 ? 'check_budget_exhausted' : 'registered');
+}
+
+export function finiteObservation(record: Record<string, unknown>, start: number, expected?: CovenFiniteRegistrationStatusExpectation) {
+  if (!instant(record.at) || !instant(record.observedAt) || !instant(record.expiresAt)) return;
+  const expiry = Date.parse(record.expiresAt);
+  if ((expected !== undefined && expiry !== expected.expectedExpiryMs) ||
+    Date.parse(record.at) < start || Date.parse(record.at) >= expiry) return;
+  const checks = budget(record.checks, 1, expected?.expectedCheckLimit);
+  const repairs = budget(record.repairs, 0, expected?.expectedRepairLimit);
+  if (!checks || !repairs || !integer(record.checksWithoutSettlement, 0, checks.spent) ||
+    !consistentState(record.status, Date.parse(record.observedAt), start, expiry, checks)) return;
+  return {
+    status: record.status, at: record.at, observedAt: record.observedAt, expiresAt: record.expiresAt,
+    checks, repairs, checksWithoutSettlement: record.checksWithoutSettlement,
+  };
 }
 
 export function finiteStatus(
@@ -95,17 +111,11 @@ export function finiteStatus(
   const record = finiteRecord(status, value, expected.ticket);
   if (record === 'authority_required' || record === undefined) return record;
   if (Object.keys(record).length !== 11 || record.automationId !== expected.expectedAutomationId ||
-    record.revision !== expected.expectedRevision || record.fingerprint !== expected.expectedFingerprint ||
-    !instant(record.at) || !instant(record.observedAt) || !instant(record.expiresAt) ||
-    Date.parse(record.expiresAt) !== expected.expectedExpiryMs ||
-    Date.parse(record.at) < expected.expectedStartMs || Date.parse(record.at) >= expected.expectedExpiryMs) return;
-  const checks = budget(record.checks, expected.expectedCheckLimit);
-  const repairs = budget(record.repairs, expected.expectedRepairLimit);
-  if (!checks || !repairs || !integer(record.checksWithoutSettlement, 0, checks.spent) ||
-    !consistentState(record.status, Date.parse(record.observedAt), expected, checks)) return;
+    record.revision !== expected.expectedRevision || record.fingerprint !== expected.expectedFingerprint) return;
+  const observation = finiteObservation(record, expected.expectedStartMs, expected);
+  if (!observation) return;
   return Object.freeze({
     operation: expected.ticket.operation, automationId: record.automationId, revision: record.revision,
-    fingerprint: record.fingerprint, status: record.status, at: record.at, observedAt: record.observedAt, expiresAt: record.expiresAt,
-    checks, repairs, checksWithoutSettlement: record.checksWithoutSettlement,
+    fingerprint: record.fingerprint, ...observation,
   });
 }
