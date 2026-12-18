@@ -51,6 +51,8 @@ The separate [registration status read](packages/coven/README.md#inspect-a-confi
 
 The optional [agreement inspection read](packages/coven/README.md#recover-an-agreement-after-restart) requires `coven.automations.psyche.finite.inspect.v1` over owner-local IPC. Earlier daemons yield `capability_unsupported` before an inspection request. Exhaustive custom transports must handle the new read variant or omit its advertisement. The existing ticket-based status and historical lookup contracts are unchanged.
 
+The optional [finite subject observation](packages/coven/README.md#observe-a-finite-subject-before-drafting) requires the owner-local `coven.automations.psyche.finite.subject.v1` action. Its unsigned record is private to a trusted author. Custom transports must handle the new read variant or omit the advertisement. The SDK limits the full reply to 16 KiB and accepts the current identity and freshness formats. Unsupported daemons cause no fallback or command.
+
 The optional [Psyche check read](packages/coven/README.md#inspect-an-original-psyche-check) uses the existing `coven.automations.psyche.lookup.v1` action for the two-lane digest v2 profile only. The SDK reports `capability_unsupported` without the exact advertisement. Custom transports switching on `CovenAutomationDefinitionReadRequest` must handle this variant or omit that action. Historical producer verification requires the original packet digest and an independently trusted dispatch pin. Generic `getReceipt()`, `verifyReceipt()` and the released canary pin are unchanged.
 
 ## Deprecation

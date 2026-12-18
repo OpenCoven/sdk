@@ -142,6 +142,7 @@ does not poll or activate Automations.
 | `lookupPsycheCheck()` | Historical v2 digest attempt | Same signed evidence checks |
 | `lookupFiniteRegistration()` | Historical decision | Same wire request and projection |
 | `getFiniteRegistrationStatus()` | Confirmed registration and independent allowances | Same wire request and projection |
+| `observeFiniteSubject()` | Private unsigned inputs for a new finite intent | Same request when advertised |
 | `inspectFiniteRegistration()` | Agreement named by a selected definition or a retained predecessor | Same wire request and projection |
 | `events()`, `subscribe()` | Bounded domain event pages | Same pages and cancellation |
 | Normal/discovered client and `sdk.coven` | Explicit opt-in | Explicit opt-in |
@@ -394,6 +395,25 @@ The current definition revision, the definition revision at acceptance and the a
 Each call requires the exact `coven.automations.psyche.finite.inspect.v1` advertisement. The producer caps its compact result at 4 KiB. The SDK checks that bound and limits the entire reply to 16 KiB. It returns the observed lifecycle and allowances, confirmation and validity times, the agreement fingerprint and predecessor, and the accepted evidence policy. The criteria, scope, triggers and checker are digests. The freshness interval and response describe the agreement. They establish neither a recent check result nor permission to act. A charged check without a settlement remains unresolved. The projection excludes tickets, operation IDs, authority proofs, raw work content and worker settings.
 
 The [owner inspection contract](https://github.com/OpenCoven/coven/blob/0506b87e55c4ce8ec6d5ab9d6e3cf420d50a8e2c/crates/coven-cli/src/automations/psyche_bridge/finite/acceptance/inspection.rs) verifies the retained record for the exact selection. Continue using `getFiniteRegistrationStatus()` when you have the original confirmation and reviewed terms.
+
+### Observe a finite subject before drafting
+
+Use `observeFiniteSubject()` only in a trusted owner-local authoring context. Start with an active, owner-granted definition and its exact registration reference. Supply those values from the owner record. The SDK’s `get()` projection omits the registration reference. Use the full `registration:v1:` string followed by 64 lowercase hexadecimal digits.
+
+```ts
+const draft = await automations.observeFiniteSubject({
+  automationId: selected.id,
+  expectedRevision: selected.revision,
+  expectedReference: selected.registrationReference,
+}, { signal, timeoutMs: 5_000 });
+
+const record = draft.observation;
+const subject = record.subject;
+```
+
+`draft.unsigned` is always true. Keep this SDK marker outside the producer record. The exact `record` and `subject` contain private identifiers and an owner grant reference. Keep them out of logs, telemetry and public UI. The SDK binds the selection, checks the current producer’s identity and policy formats, and recomputes the principal and familiar commitments over their respective domains. Anyone with the fields could recompute them. The checker digest remains an observation. An author must independently verify the subject, checker, identity snapshot, restrictions and proposed terms with Psyche before relying on them.
+
+The [producer](https://github.com/OpenCoven/coven/blob/d445af8d6fd511ba4cc332f72f6f6884694c7e12/crates/coven-cli/src/automations/psyche_bridge/finite/subject.rs) caps the compact result at 8 KiB. The SDK limits the full reply to 16 KiB, accepts only safe integer revisions and generations and supports the current `familiar-freshness:v1` policy with a 300-second ceiling. An older or restricted daemon without one allowed `coven.automations.psyche.finite.subject.v1` action yields `capability_unsupported` before observation. A stale reference, changed revision or unavailable authority can yield `authority_required`. Preserve the unresolved draft. This read creates no intent, approval or registration and spends no checks.
 
 ### Inspect an original Psyche check
 

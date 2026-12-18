@@ -20,6 +20,7 @@ import { afterEach, describe, expect, expectTypeOf, test, vi } from 'vitest';
 import eventVectors from '../packages/coven/fixtures/automations-events-v1/event-reducer-determinism.vectors.json' with { type: 'json' };
 
 import { envelope as inspectionEnvelope, inspectAction, inspection, selection } from './helpers/finite-inspection.js';
+import { subjectAction, subjectEnvelope, subjectRecord, subjectSelection } from './helpers/finite-subject.js';
 import { checkAction, checkFixture, checkProfile } from './helpers/psyche-check.js';
 
 const receiptAction = 'coven.automations.receipt.get.v1';
@@ -245,6 +246,21 @@ describe.each(['unix', 'windows'] as const)('%s Automations parity', (platform) 
       expect(await client.inspectFiniteRegistration(requested)).toEqual(inspection);
       expect(JSON.parse(sockets.at(-1)!.writes[0]!.split('\r\n\r\n')[1]!)).toEqual({ action: inspectAction, ...requested });
     }
+    expect(sockets).toHaveLength(4);
+  });
+
+  test.skipIf(platform === 'unix' && process.platform === 'win32')('keeps the owner subject at the finite SDK read limit', async () => {
+    const { client, configure, sockets } = setup(platform);
+    const body = JSON.stringify(subjectEnvelope());
+    configure.mockImplementation((socket, index) => {
+      socket.response = index % 2 === 0 ? Buffer.from(JSON.stringify(advertisement([subjectAction])))
+        : Buffer.from(body.padEnd(index === 1 ? 16_384 : 16_385));
+    });
+    await expect(client.observeFiniteSubject(subjectSelection)).resolves.toStrictEqual({
+      unsigned: true, observation: subjectRecord(),
+    });
+    expect(sockets[1]?.writes[0]?.split('\r\n\r\n')[1]).toBe(JSON.stringify({ action: subjectAction, ...subjectSelection }));
+    await expect(client.observeFiniteSubject(subjectSelection)).rejects.toMatchObject({ code: 'body_limit' });
     expect(sockets).toHaveLength(4);
   });
 
