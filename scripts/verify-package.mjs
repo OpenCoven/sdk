@@ -317,6 +317,7 @@ import {
   type CovenAutomationReceiptTrustContext, type CovenAutomationReceiptVerification,
   type CovenPsycheCheckExpectation, type CovenPsycheCheckHistory, type CovenPsycheCheckPin, type CovenPsycheCheckRequest,
   type CovenFiniteRegistrationExpectation, type CovenFiniteRegistrationHistory,
+  type CovenFiniteRegistrationBudget, type CovenFiniteRegistrationStatus, type CovenFiniteRegistrationStatusExpectation,
   type CovenAutomationDefinitionDocument, type CovenAutomationDefinitionDigestResult,
   type CovenAutomationEventIntegrity, type CovenAutomationEventReduction,
 } from '@opencoven/coven-client';
@@ -411,6 +412,13 @@ if (history.status === 'withdrawn') {
 }
 // @ts-expect-error an operation alone cannot establish the caller's original binding
 await automations.lookupFiniteRegistration({ operation: 'partial' });
+declare const confirmed: CovenFiniteRegistrationStatusExpectation;
+const observed: CovenFiniteRegistrationStatus = await automations.getFiniteRegistrationStatus(confirmed);
+const charged: CovenFiniteRegistrationBudget = observed.checks;
+// @ts-expect-error historical expectations do not identify all approved registration limits
+await automations.getFiniteRegistrationStatus(registration);
+// @ts-expect-error a status snapshot never returns the owner's principal
+observed.expectedPrincipalId;
 declare const admitted: CovenPsycheCheckExpectation;
 const trustedPin: CovenPsycheCheckPin = admitted.pin;
 const checkRequest: CovenPsycheCheckRequest = {
@@ -544,12 +552,18 @@ const operationEvents = [];
 const contexts = [];
 const listAction = 'coven.automations.definition.list.v1';
 const lookupAction = 'coven.automations.psyche.finite.lookup.v1';
+const statusAction = 'coven.automations.psyche.finite.status.v1';
+const principal = 'principal:coven-local-owner:' + 'e'.repeat(32);
 const operation = '8d37c049-9a3f-4652-9dc4-94eb953b3485';
 const ticket = {
   operation, approvalId: 'approval:' + operation, decisionId: 'decision:request:' + operation + ':' + 'b'.repeat(16),
   actionDigest: 'sha256:' + 'a'.repeat(64),
 };
 const record = { status: 'registered', ticket, at: '2026-12-15T18:30:02.000Z', fingerprint: 'sha256:' + 'f'.repeat(64) };
+const snapshot = {
+  ...record, automationId: 'check', revision: 1, observedAt: '2026-12-15T18:30:03.000Z', expiresAt: '2026-12-15T18:35:02.000Z',
+  checks: { limit: 3, spent: 1, remaining: 2 }, repairs: { limit: 0, spent: 0, remaining: 0 }, checksWithoutSettlement: 1,
+};
 const checkAction = 'coven.automations.psyche.lookup.v1';
 const checkProfile = 'coven.psyche.two-lane-digest.v2';
 const { createHash, generateKeyPairSync } = await import('node:crypto');
@@ -584,7 +598,7 @@ const automationsClient = new CovenClient({
       contexts.push(context);
       return { status: 200, body: Buffer.from(JSON.stringify({ capabilities: [{
         id: 'coven.automations', label: 'Automations', adapter: 'coven-daemon', status: 'available',
-        policy: 'allow', actions: [listAction, eventsAction, checkAction, lookupAction], variantNegotiation: {
+        policy: 'allow', actions: [listAction, eventsAction, checkAction, lookupAction, statusAction], variantNegotiation: {
           version: 1, contractProfile: 'coven.automations.v1', description: 'Negotiation',
           supported: { triggers: [], conditions: [], actions: [], triggerPolicies: [], deliveryPolicies: [], retentionPolicies: [] },
           experimental: [], refused: [], negotiationRules: [],
@@ -593,6 +607,12 @@ const automationsClient = new CovenClient({
     },
     readDefinitions: async (request, context) => {
       contexts.push(context);
+      if (request.action === statusAction) {
+        assert.deepEqual(request, { action: statusAction, ticket, expectedPrincipalId: principal, expectedFingerprint: record.fingerprint });
+        return { status: 200, body: Buffer.from(JSON.stringify({
+          ok: true, accepted: true, action: statusAction, status: 'completed', result: snapshot,
+        })) };
+      }
       if (request.action === lookupAction) {
         assert.deepEqual(request, { action: lookupAction, operation });
         return { status: 200, body: Buffer.from(JSON.stringify({
@@ -686,6 +706,19 @@ await assert.rejects(automations.lookupFiniteRegistration({ ticket, fingerprint:
   (error) => isCovenClientError(error) && error.code === 'invalid_response');
 assert.ok(!JSON.stringify(operationEvents).includes(operation));
 console.log('Packed historical finite registration lookup passed.');
+const reviewed = {
+  ticket, expectedPrincipalId: principal, expectedFingerprint: record.fingerprint, expectedAutomationId: 'check',
+  expectedRevision: 1, expectedStartMs: Date.parse(record.at), expectedExpiryMs: Date.parse(snapshot.expiresAt),
+  expectedCheckLimit: 3, expectedRepairLimit: 0,
+};
+const statusRead = await automations.getFiniteRegistrationStatus(reviewed);
+assert.deepEqual(statusRead.checks, snapshot.checks);
+assert.equal(statusRead.checksWithoutSettlement, 1);
+assert.ok(!JSON.stringify(statusRead).includes(ticket.decisionId));
+await assert.rejects(automations.getFiniteRegistrationStatus({ ...reviewed, expectedCheckLimit: 4 }),
+  (error) => isCovenClientError(error) && error.code === 'invalid_response');
+assert.ok(!JSON.stringify(operationEvents).includes(principal));
+console.log('Packed finite registration status passed.');
 await assert.rejects(automations.lookupPsycheCheck(admission),
   (error) => isCovenClientError(error) && error.code === 'not_found');
 await assert.rejects(automations.lookupPsycheCheck(admission),

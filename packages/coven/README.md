@@ -141,6 +141,7 @@ does not poll or activate Automations.
 | `getReceipt()` | Public/operational receipt result | Same result and privacy checks |
 | `lookupPsycheCheck()` | Historical v2 digest attempt | Same signed evidence checks |
 | `lookupFiniteRegistration()` | Historical decision | Same wire request and projection |
+| `getFiniteRegistrationStatus()` | Confirmed registration and independent allowances | Same wire request and projection |
 | `events()`, `subscribe()` | Bounded domain event pages | Same pages and cancellation |
 | Normal/discovered client and `sdk.coven` | Explicit opt-in | Explicit opt-in |
 | `createDraft()`, `revise()`, `activate()`, `pause()`, `disable()`, `tombstone()` | Definition and lifecycle command envelopes | Same envelope and decoder |
@@ -331,6 +332,41 @@ A pending decision may have passed its deadline. A historical registration prove
 A missing action fails with `capability_unsupported`. A missing or inaccessible record returns the same `authority_required` error. A crossed or malformed reply produces `invalid_response`. Preserve an unresolved outcome on any failure. No error permits a fresh operation or an automatic retry.
 
 The wire contract follows [Coven #2221](https://github.com/OpenCoven/coven/blob/802c41946459271cc66cbae5f00c93261e6972e3/crates/coven-cli/src/automations/psyche_bridge/finite/acceptance.rs) and the [Threads event digest](https://github.com/OpenCoven/coven-threads/blob/7a3633bc4c134fe2c3dfbd11fefbc93d67d4a97c/crates/coven-threads-core/src/automation_authority/canonical.rs). This optional read leaves the released daemon canary pin unchanged.
+
+### Inspect a confirmed registration
+
+Use `getFiniteRegistrationStatus()` when the owner retained the original preparation and confirmation. This is a separate read from historical recovery. Keep the reviewed projection private and obtain the expected fingerprint from the matching registration receipt. Retain the agreement revision in `projection.revision`. The automation definition has its own revision.
+
+```ts
+import type { CovenFiniteRegistrationStatusExpectation } from '@opencoven/coven-client';
+
+const projection = preparation.binding.projection;
+const reviewed: CovenFiniteRegistrationStatusExpectation = {
+  ticket: preparation.ticket,
+  expectedPrincipalId: projection.principal,
+  expectedFingerprint: confirmation.fingerprint,
+  expectedAutomationId: projection.automation,
+  expectedRevision: projection.revision,
+  expectedStartMs: projection.start_ms,
+  expectedExpiryMs: projection.expiry_ms,
+  expectedCheckLimit: projection.checks,
+  expectedRepairLimit: projection.repairs,
+};
+const snapshot = await automations.getFiniteRegistrationStatus(reviewed, { signal, timeoutMs: 5_000 });
+showRegistration(snapshot.status, snapshot.observedAt, snapshot.expiresAt);
+showAllowances(snapshot.checks, snapshot.repairs);
+if (snapshot.checksWithoutSettlement > 0) showUnresolvedChecks(snapshot.checksWithoutSettlement);
+```
+
+The owner-local transport sends only the exact advertised `coven.automations.psyche.finite.status.v1` action, the original ticket, the expected principal ID and the expected fingerprint. The SDK checks the 16 KiB response against the retained agreement and returns a frozen snapshot without the ticket or principal. Never derive the expectations from the reply being validated.
+
+`at` records the original confirmation. `observedAt` dates this snapshot. The producer reports `revoked` or `superseded` first, then `expired` or `not_started` outside the agreement window. Within that window `paused` and `blocked` take precedence over `check_budget_exhausted` and `registered`. Even a registered agreement with unused checks still requires fresh authority before entry.
+
+Each allowance has its own `limit`, `spent` and `remaining` counters. A check without settlement has already been charged. Its missing result cannot establish entry, cancellation, a refund or an outcome. Reconcile the original attempt before deciding how to proceed.
+
+Pending, withdrawn, inaccessible and mismatched registrations can all produce `authority_required`. Missing support produces `capability_unsupported`. Malformed or inconsistent replies produce `invalid_response`. Preserve uncertainty on failure. This method never retries, revokes or dispatches work.
+
+The producer contract follows the [finite check restriction](https://github.com/OpenCoven/coven/blob/f7ad0329eab3eaacdaa803e48a7c6fc57d471caf/docs/API-CONTRACT.md#finite-check-restriction) and its [owner-local lifecycle](https://github.com/OpenCoven/coven/blob/f7ad0329eab3eaacdaa803e48a7c6fc57d471caf/crates/coven-cli/src/automations/psyche_bridge/finite/acceptance/lifecycle.rs).
 
 ### Inspect an original Psyche check
 

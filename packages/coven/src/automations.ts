@@ -22,6 +22,9 @@ import {
   CHECK_LOOKUP, checkExpectation, type CovenPsycheCheckExpectation, type CovenPsycheCheckHistory,
 } from './automations-psyche-check.js';
 import { CHECK_PROFILE } from './automations-psyche-outcome.js';
+import {
+  FINITE_STATUS, statusExpectation, type CovenFiniteRegistrationStatus, type CovenFiniteRegistrationStatusExpectation,
+} from './automations-finite-status.js';
 import { historyCursor } from './automations-history.js';
 import type { CovenMissionCommandRequest } from './missions-commands.js';
 import type { CovenMissionGetRequest } from './missions-get.js';
@@ -522,6 +525,19 @@ export class CovenAutomationsClient {
     ) as CovenFiniteRegistrationHistory;
   }
 
+  /** Inspect the registration and charged budgets as observed by the owner-local daemon. */
+  async getFiniteRegistrationStatus(
+    expected: CovenFiniteRegistrationStatusExpectation,
+    options: OperationOptions = {},
+  ): Promise<CovenFiniteRegistrationStatus> {
+    const owned = statusExpectation(expected);
+    if (owned === undefined) return definitionReadFailure('invalid_options', 'automations.getFiniteRegistrationStatus');
+    const { ticket, expectedPrincipalId, expectedFingerprint } = owned;
+    return await this.#read(
+      { action: FINITE_STATUS, ticket, expectedPrincipalId, expectedFingerprint }, options, owned,
+    ) as CovenFiniteRegistrationStatus;
+  }
+
   async getReceipt(id: string, options: OperationOptions = {}): Promise<CovenAutomationReceiptResult> {
     return await this.#read({ action: 'coven.automations.receipt.get.v1', id }, options) as CovenAutomationReceiptResult;
   }
@@ -542,8 +558,8 @@ export class CovenAutomationsClient {
   async #read(
     request: CovenAutomationDefinitionReadRequest,
     options: OperationOptions,
-    expected?: CovenPsycheCheckExpectation | CovenFiniteRegistrationExpectation,
-  ): Promise<CovenPsycheCheckHistory | CovenFiniteRegistrationHistory | CovenAutomationDefinitionList | CovenAutomationDefinition | CovenAutomationHealthResult | CovenAutomationRunsResult |
+    expected?: CovenPsycheCheckExpectation | CovenFiniteRegistrationExpectation | CovenFiniteRegistrationStatusExpectation,
+  ): Promise<CovenPsycheCheckHistory | CovenFiniteRegistrationHistory | CovenFiniteRegistrationStatus | CovenAutomationDefinitionList | CovenAutomationDefinition | CovenAutomationHealthResult | CovenAutomationRunsResult |
     CovenAutomationOccurrencesResult | CovenAutomationOccurrenceHistoryPage | CovenAutomationOccurrenceResult |
     CovenAutomationRunResult | CovenAutomationRunHistoryPage | CovenAutomationReceiptResult | CovenAutomationEventPage> {
     const operation = request.action === 'coven.automations.definition.list.v1' ? 'automations.list'
@@ -555,6 +571,7 @@ export class CovenAutomationsClient {
       : request.action === 'coven.automations.run.history.v1' ? 'automations.runHistory'
       : request.action === CHECK_LOOKUP ? 'automations.lookupPsycheCheck'
       : request.action === FINITE_LOOKUP ? 'automations.lookupFiniteRegistration'
+      : request.action === FINITE_STATUS ? 'automations.getFiniteRegistrationStatus'
       : request.action === 'coven.automations.receipt.get.v1' ? 'automations.getReceipt'
       : request.action === 'coven.automations.events.subscribe.v1' ? 'automations.events'
       : request.action === 'coven.automations.runs' ? 'automations.runs' : 'automations.get';
@@ -576,7 +593,7 @@ export class CovenAutomationsClient {
           checkReadContext(context, operation);
           const advertised = decode(response.status, response.body);
           if (advertised.status !== 'available' || !advertised.actions.includes(request.action) ||
-            ((request.action === CHECK_LOOKUP || request.action === FINITE_LOOKUP) && (advertised.policy !== 'allow' ||
+            ((request.action === CHECK_LOOKUP || request.action === FINITE_LOOKUP || request.action === FINITE_STATUS) && (advertised.policy !== 'allow' ||
               advertised.actions.filter((action) => action === request.action).length !== 1))) {
             return definitionReadFailure('capability_unsupported', operation);
           }
