@@ -182,6 +182,26 @@ function setup(platform: 'unix' | 'windows' = 'windows', discovered = endpoint) 
 afterEach(() => { vi.useRealTimers(); });
 
 describe.each(['unix', 'windows'] as const)('%s Automations parity', (platform) => {
+  test.skipIf(platform === 'unix' && process.platform === 'win32')('sends only a finite operation on the owner read path', async () => {
+    const { client, configure, sockets } = setup(platform);
+    const action = 'coven.automations.psyche.finite.lookup.v1';
+    const operation = '8d37c049-9a3f-4652-9dc4-94eb953b3485';
+    const ticket = {
+      operation, approvalId: 'approval:' + operation, actionDigest: 'sha256:' + 'c'.repeat(64),
+      decisionId: 'decision:request:' + operation + ':' + 'a'.repeat(16),
+    };
+    const fingerprint = 'sha256:' + 'f'.repeat(64);
+    const result = { status: 'withdrawn', ticket };
+    const body = JSON.stringify({ ok: true, accepted: true, action, status: 'completed', result });
+    configure.mockImplementation((socket, index) => {
+      socket.response = index === 0 ? Buffer.from(JSON.stringify(advertisement([action]))) : Buffer.from(body.padEnd(65_536));
+    });
+    expect(await client.lookupFiniteRegistration({ ticket, fingerprint }))
+      .toEqual({ status: 'withdrawn', operation, historical: true });
+    expect(sockets).toHaveLength(2);
+    expect(sockets[1]?.writes[0]?.split('\r\n\r\n')[1]).toBe(JSON.stringify({ action, operation }));
+  });
+
   test.skipIf(platform === 'unix' && process.platform === 'win32')('reads 100 events with an event-only 1 MiB bound', async () => {
     const { client, configure, sockets } = setup(platform);
     const action = 'coven.automations.events.subscribe.v1';

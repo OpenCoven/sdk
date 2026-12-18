@@ -45,6 +45,8 @@ digest expectations compare references; they do not verify artifact bytes.
 Unknown fields and unsupported variants fail closed. See the
 [receipt verification contract](packages/coven/README.md#local-receipt-integrity-and-binding-checks).
 
+The optional Automations `lookupFiniteRegistration()` read requires the exact owner-local advertisement from Coven `802c41946459271cc66cbae5f00c93261e6972e3`. Older producers fail with `capability_unsupported`. Custom transports that switch exhaustively on `CovenAutomationDefinitionReadRequest` must handle the added lookup variant or omit its advertisement. [Historical recovery](packages/coven/README.md#recover-a-finite-registration-decision) preserves uncertainty when the original binding is unavailable.
+
 ## Deprecation
 
 An API planned for removal is documented as deprecated, receives a Changeset,

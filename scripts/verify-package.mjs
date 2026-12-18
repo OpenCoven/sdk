@@ -315,6 +315,7 @@ import {
   type CovenAutomationEvent, type CovenAutomationEventPage, type CovenAutomationEventStream,
   type CovenAutomationEventsOptions, type CovenAutomationEventsRequest,
   type CovenAutomationReceiptTrustContext, type CovenAutomationReceiptVerification,
+  type CovenFiniteRegistrationExpectation, type CovenFiniteRegistrationHistory,
   type CovenAutomationDefinitionDocument, type CovenAutomationDefinitionDigestResult,
   type CovenAutomationEventIntegrity, type CovenAutomationEventReduction,
 } from '@opencoven/coven-client';
@@ -400,6 +401,15 @@ const windowsAutomationsFactory: (
   options: CovenAutomationsWindowsTransportOptions,
 ) => ReturnType<typeof createCovenAutomationsWindowsTransport> = createCovenAutomationsWindowsTransport;
 await automations.capabilities();
+declare const registration: CovenFiniteRegistrationExpectation;
+const history: CovenFiniteRegistrationHistory = await automations.lookupFiniteRegistration(registration);
+if (history.status === 'registered') history.at satisfies string;
+if (history.status === 'withdrawn') {
+  // @ts-expect-error a withdrawal does not report an agreement fingerprint
+  history.fingerprint;
+}
+// @ts-expect-error an operation alone cannot establish the caller's original binding
+await automations.lookupFiniteRegistration({ operation: 'partial' });
 const stream: CovenAutomationEventStream = { kind: 'automation', id: 'morning' };
 const query: CovenAutomationEventsOptions = { stream, after: 0 };
 const request: CovenAutomationEventsRequest = { action: 'coven.automations.events.subscribe.v1', ...query };
@@ -516,6 +526,13 @@ assert.equal(typeof createCovenAutomationsWindowsTransport, 'function');
 const operationEvents = [];
 const contexts = [];
 const listAction = 'coven.automations.definition.list.v1';
+const lookupAction = 'coven.automations.psyche.finite.lookup.v1';
+const operation = '8d37c049-9a3f-4652-9dc4-94eb953b3485';
+const ticket = {
+  operation, approvalId: 'approval:' + operation, decisionId: 'decision:request:' + operation + ':' + 'b'.repeat(16),
+  actionDigest: 'sha256:' + 'a'.repeat(64),
+};
+const record = { status: 'registered', ticket, at: '2026-12-15T18:30:02.000Z', fingerprint: 'sha256:' + 'f'.repeat(64) };
 const eventsAction = 'coven.automations.events.subscribe.v1';
 const eventStream = { kind: 'automation', id: 'morning' };
 const eventPage = {
@@ -534,7 +551,7 @@ const automationsClient = new CovenClient({
       contexts.push(context);
       return { status: 200, body: Buffer.from(JSON.stringify({ capabilities: [{
         id: 'coven.automations', label: 'Automations', adapter: 'coven-daemon', status: 'available',
-        policy: 'allow', actions: [listAction, eventsAction], variantNegotiation: {
+        policy: 'allow', actions: [listAction, eventsAction, lookupAction], variantNegotiation: {
           version: 1, contractProfile: 'coven.automations.v1', description: 'Negotiation',
           supported: { triggers: [], conditions: [], actions: [], triggerPolicies: [], deliveryPolicies: [], retentionPolicies: [] },
           experimental: [], refused: [], negotiationRules: [],
@@ -543,6 +560,12 @@ const automationsClient = new CovenClient({
     },
     readDefinitions: async (request, context) => {
       contexts.push(context);
+      if (request.action === lookupAction) {
+        assert.deepEqual(request, { action: lookupAction, operation });
+        return { status: 200, body: Buffer.from(JSON.stringify({
+          ok: true, accepted: true, action: lookupAction, status: 'completed', result: record,
+        })) };
+      }
       if (request.action === eventsAction) {
         eventRequests.push(request);
         return { status: 200, body: Buffer.from(JSON.stringify({
@@ -613,6 +636,13 @@ const thrown = automations.subscribe({ stream: eventStream });
 await assert.rejects(thrown.throw(new Error('stop')), /stop/);
 assert.deepEqual(await thrown.next(), { done: true, value: undefined });
 assert.equal(eventRequests.length, 2);
+assert.deepEqual(await automations.lookupFiniteRegistration({ ticket, fingerprint: record.fingerprint }), {
+  operation, historical: true, status: record.status, at: record.at, fingerprint: record.fingerprint,
+});
+await assert.rejects(automations.lookupFiniteRegistration({ ticket, fingerprint: 'sha256:' + 'e'.repeat(64) }),
+  (error) => isCovenClientError(error) && error.code === 'invalid_response');
+assert.ok(!JSON.stringify(operationEvents).includes(operation));
+console.log('Packed historical finite registration lookup passed.');
 const unconfigured = new CovenClient({ transport: { health: async () => ({}) } });
 assert.equal(unconfigured.automations, undefined);
 assert.throws(() => unconfigured.requireAutomations(), (error) =>

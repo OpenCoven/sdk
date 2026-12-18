@@ -88,7 +88,7 @@ Discovery runs once. Health and Automations reuse that exact endpoint, security
 provider, and platform dependencies. Construction sends no health, capability,
 or action request. Each later request authenticates its own connection.
 The `unix`/`windows` health response-limit options still apply only to health;
-Automations bounds definition inventories and compatibility run lists at 4 MiB, individual definition/run reads and event pages at 1 MiB, and paged occurrence/run histories at 256 KiB. Capabilities, health, receipts and other narrow responses retain their 16 KiB limit. Both injected-client decoding and authenticated Unix/Windows sockets enforce the same action-specific budgets. Oversized responses fail explicitly without partial results or fallback; accepted bytes still undergo the existing schema, duplicate-key, correlation and UTF-8 checks.
+Automations bounds definition inventories and compatibility run lists at 4 MiB, individual definition/run reads and event pages at 1 MiB, and paged occurrence/run histories at 256 KiB. Finite registration lookups allow 64 KiB. Capabilities, health, receipts and other narrow responses retain their 16 KiB limit. Both injected-client decoding and authenticated Unix/Windows sockets enforce the same action-specific budgets. Oversized responses fail explicitly without partial results or fallback; accepted bytes still undergo the existing schema, duplicate-key, correlation and UTF-8 checks.
 
 `client.automations` is `CovenAutomationsClient | undefined`.
 `client.requireAutomations()` returns that same namespace or throws
@@ -139,6 +139,7 @@ does not poll or activate Automations.
 | `occurrenceHistory()`, `iterateOccurrenceHistory()` | Keyset-paged diagnostic reads | Same actions and decoders |
 | `runHistory()`, `iterateRunHistory()` | Keyset-paged diagnostic reads | Same actions and decoders |
 | `getReceipt()` | Public/operational receipt result | Same result and privacy checks |
+| `lookupFiniteRegistration()` | Historical decision | Same wire request and projection |
 | `events()`, `subscribe()` | Bounded domain event pages | Same pages and cancellation |
 | Normal/discovered client and `sdk.coven` | Explicit opt-in | Explicit opt-in |
 | `createDraft()`, `revise()`, `activate()`, `pause()`, `disable()`, `tombstone()` | Definition and lifecycle command envelopes | Same envelope and decoder |
@@ -203,30 +204,11 @@ tombstone maps are checked against the returned routine IDs. Routine fields are
 decoded for read interoperability, not revalidated as an executable schedule or
 accepted authority.
 
-Each read refreshes the capability advertisement and requires its exact action:
-`coven.automations.definition.list.v1` or
-`coven.automations.definition.get.v1`, `coven.automations.health`, `coven.automations.runs`,
-`coven.automations.occurrence.list.v1`, `coven.automations.occurrence.get.v1`,
-`coven.automations.run.get.v1`, or `coven.automations.receipt.get.v1`.
-Missing/planned/unnegotiated profiles or
-missing action names fail with `capability_unsupported` without posting an action.
-Custom capability-only transports remain compatible; reads without the optional
-`readDefinitions` hook fail with `unsupported_operation`.
+Each read refreshes the capability advertisement and requires its exact action. Missing, planned or unnegotiated profiles and missing actions fail with `capability_unsupported` before the request. A capability-only transport remains compatible. Reads without the optional `readDefinitions` hook fail with `unsupported_operation`.
 
-The built-in Unix and Windows transports send only these ten allowlisted JSON actions to
-`POST /api/v1/actions`. It authenticates each connection, including the separate
-capability request, under one client deadline/cancellation scope. It cannot send
-mutations through this hook; lifecycle commands use the separate `sendCommand`
-hook described under [Lifecycle commands](#lifecycle-commands). IDs are trimmed as the producer does; the SDK
-additionally rejects malformed Unicode and IDs over 4,096 UTF-8 bytes. Responses
-use the existing strict 16 KiB / 16-level JSON bound (including duplicate-key and
-malformed-Unicode rejection). Larger catalogs fail closed, not partially; this
-producer list action has no pagination contract. Canonical action rejection
-becomes `action_rejected`, while malformed/crossed responses become
-`invalid_response`; daemon rejection reasons and payloads are not copied into
-errors. Receipt reads use the separate typed rejection contract described below.
-Capability advertisement and transport authentication do not establish
-receipt authenticity or runtime authority.
+The built-in Unix and Windows transports send only allowlisted read actions to `POST /api/v1/actions` through this hook. They authenticate each connection, including the capability request, under one deadline and cancellation scope. Lifecycle commands use the separate `sendCommand` hook described under [Lifecycle commands](#lifecycle-commands). Routine IDs are trimmed as the producer does. The SDK rejects malformed Unicode and IDs over 4,096 UTF-8 bytes. Responses have action-specific byte limits and a 16-level JSON bound. Duplicate keys, invalid Unicode and oversized catalogs fail closed. The inventory has no pagination contract.
+
+Canonical diagnostic rejections become `action_rejected`. Malformed or crossed replies become `invalid_response`. Errors omit daemon reasons and payloads. Finite registration and receipt reads use the typed rejection contracts described below. Capability advertisement and transport authentication do not establish receipt authenticity or runtime authority.
 
 Definition-read source authority is Coven
 [`c56c2e2f10329c05df9273ac48914cf6b7ebb410`](https://github.com/OpenCoven/coven/tree/c56c2e2f10329c05df9273ac48914cf6b7ebb410):
@@ -320,6 +302,34 @@ defines `cancellation_for_run` and requester/status fields;
 dispatches actions and separately gates receipt access to owner-local IPC.
 Receipt reads use the separate producer contract described below.
 No unrelated conformance artifact pins change.
+
+### Recover a finite registration decision
+
+If an owner lost the reply to a confirmation or withdrawal, recover the decision using the ticket and fingerprint retained from the original preparation. Keep those original expectations private. Never construct them from the answer being checked.
+
+```ts
+import type { CovenFiniteRegistrationExpectation } from '@opencoven/coven-client';
+
+// Use the original preparation's ticket and binding.projection.pin.
+const expected: CovenFiniteRegistrationExpectation = {
+  ticket: preparation.ticket,
+  fingerprint: preparation.binding.projection.pin,
+};
+const history = await automations.lookupFiniteRegistration(expected, { signal, timeoutMs: 5_000 });
+switch (history.status) {
+  case 'pending': showRequestDeadline(history.expiresAt); break;
+  case 'registered': showHistoricalRegistration(history.at, history.fingerprint); break;
+  case 'withdrawn': showWithdrawal(); break;
+}
+```
+
+The client requires an owner-local Automations transport and an exact, allowed `coven.automations.psyche.finite.lookup.v1` advertisement. The wire request carries only that action and the canonical lowercase, nonzero operation UUID. The 64 KiB response bound allows the full 16 KiB proposal chain plus its supporting evidence. The client compares the complete ticket, checks any returned fingerprint, and checks the canonical binding and Threads request-event digests for pending records. Local consistency checks do not authenticate the event signature. The SDK returns a frozen historical projection and omits the ticket, grant, raw event and binding.
+
+A pending decision may have passed its deadline. A historical registration proves neither an active grant nor a remaining allowance. Withdrawal carries no fingerprint. This read never confirms, withdraws or dispatches work. If the preparation reply itself was lost and the ticket was never obtained, this method cannot establish that binding. Preserve the original operation and reconcile with the owner.
+
+A missing action fails with `capability_unsupported`. A missing or inaccessible record returns the same `authority_required` error. A crossed or malformed reply produces `invalid_response`. Preserve an unresolved outcome on any failure. No error permits a fresh operation or an automatic retry.
+
+The wire contract follows [Coven #2221](https://github.com/OpenCoven/coven/blob/802c41946459271cc66cbae5f00c93261e6972e3/crates/coven-cli/src/automations/psyche_bridge/finite/acceptance.rs) and the [Threads event digest](https://github.com/OpenCoven/coven-threads/blob/7a3633bc4c134fe2c3dfbd11fefbc93d67d4a97c/crates/coven-threads-core/src/automation_authority/canonical.rs). This optional read leaves the released daemon canary pin unchanged.
 
 ### Receipt retrieval
 
