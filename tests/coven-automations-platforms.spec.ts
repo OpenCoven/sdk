@@ -204,6 +204,36 @@ describe.each(['unix', 'windows'] as const)('%s Automations parity', (platform) 
     expect(sockets[1]?.writes[0]?.split('\r\n\r\n')[1]).toBe(JSON.stringify({ action, operation }));
   });
 
+  test.skipIf(platform === 'unix' && process.platform === 'win32')('keeps the reviewed budget off the status wire', async () => {
+    const { client, configure, sockets } = setup(platform);
+    const action = 'coven.automations.psyche.finite.status.v1';
+    const operation = '8d37c049-9a3f-4652-9dc4-94eb953b3485';
+    const ticket = {
+      operation, approvalId: 'approval:' + operation, actionDigest: 'sha256:' + 'c'.repeat(64),
+      decisionId: 'decision:request:' + operation + ':' + 'a'.repeat(16),
+    };
+    const expectedPrincipalId = 'principal:coven-local-owner:' + 'a'.repeat(32);
+    const fingerprint = 'sha256:' + 'f'.repeat(64);
+    const result = {
+      status: 'registered', ticket, fingerprint, automationId: 'check', revision: 2,
+      at: '2026-12-15T18:30:02.000Z', observedAt: '2026-12-15T18:30:03.000Z', expiresAt: '2026-12-15T18:35:02.000Z',
+      checks: { limit: 2, spent: 1, remaining: 1 }, repairs: { limit: 0, spent: 0, remaining: 0 }, checksWithoutSettlement: 1,
+    };
+    const body = JSON.stringify({ ok: true, accepted: true, action, status: 'completed', result });
+    configure.mockImplementation((socket, index) => {
+      socket.response = index === 0 ? Buffer.from(JSON.stringify(advertisement([action]))) : Buffer.from(body.padEnd(16_384));
+    });
+    const status = await client.getFiniteRegistrationStatus({
+      ticket, expectedPrincipalId, expectedFingerprint: fingerprint, expectedAutomationId: 'check', expectedRevision: 2,
+      expectedStartMs: Date.parse(result.at), expectedExpiryMs: Date.parse(result.expiresAt), expectedCheckLimit: 2, expectedRepairLimit: 0,
+    });
+    expect(status.checksWithoutSettlement).toBe(1);
+    expect(sockets).toHaveLength(2);
+    expect(JSON.parse(sockets[1]!.writes[0]!.split('\r\n\r\n')[1]!)).toEqual({
+      action, ticket, expectedPrincipalId, expectedFingerprint: fingerprint,
+    });
+  });
+
   test.skipIf(platform === 'unix' && process.platform === 'win32')('bounds a signed Psyche outcome on the owner read path', async () => {
     const { client, configure, sockets } = setup(platform);
     const { expected, envelope } = checkFixture({ failed: true });

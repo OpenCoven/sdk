@@ -40,11 +40,11 @@ export function finiteOperation(value: unknown): value is string {
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(value);
 }
 
-function pin(value: unknown): value is string {
+export function pin(value: unknown): value is string {
   return typeof value === 'string' && value.length === 71 && /^sha256:[0-9a-f]{64}$/u.test(value);
 }
 
-function ticket(value: unknown): value is CovenFiniteRegistrationExpectation['ticket'] {
+export function ticket(value: unknown): value is CovenFiniteRegistrationExpectation['ticket'] {
   return object(value) && Object.keys(value).length === 4 &&
     finiteOperation(value.operation) && pin(value.actionDigest) &&
     value.approvalId === 'approval:' + value.operation &&
@@ -59,7 +59,7 @@ export function finiteExpectation(input: unknown): CovenFiniteRegistrationExpect
   return { ticket: owned.ticket, fingerprint: owned.fingerprint };
 }
 
-function instant(value: unknown): value is string {
+export function instant(value: unknown): value is string {
   return typeof value === 'string' && value.length === 24 && Number.isFinite(Date.parse(value)) &&
     new Date(value).toISOString() === value;
 }
@@ -103,9 +103,9 @@ function matchesRequest(input: unknown, expected: CovenFiniteRegistrationExpecta
     expected.ticket.decisionId.endsWith(':' + event.request_digest.slice(7, 23));
 }
 
-export function finiteHistory(
-  status: number, value: Record<string, unknown>, expected: CovenFiniteRegistrationExpectation,
-): CovenFiniteRegistrationHistory | 'authority_required' | undefined {
+export function finiteRecord(
+  status: number, value: Record<string, unknown>, expected: CovenFiniteRegistrationExpectation['ticket'],
+): Record<string, unknown> | 'authority_required' | undefined {
   // The producer deliberately conflates missing records with unavailable authority.
   if (status === 403 && value.ok === false && value.accepted === false && value.status === 'rejected' &&
     !Object.hasOwn(value, 'result') && !Object.hasOwn(value, 'event') && typeof value.reason === 'string' &&
@@ -114,9 +114,17 @@ export function finiteHistory(
   if (status !== 200 || Object.keys(value).length !== 5 || value.ok !== true ||
     value.accepted !== true || value.status !== 'completed' || !object(value.result)) return;
   const record = value.result;
+  if (!ticket(record.ticket) || record.ticket.operation !== expected.operation ||
+    record.ticket.actionDigest !== expected.actionDigest || record.ticket.decisionId !== expected.decisionId) return;
+  return record;
+}
+
+export function finiteHistory(
+  status: number, value: Record<string, unknown>, expected: CovenFiniteRegistrationExpectation,
+): CovenFiniteRegistrationHistory | 'authority_required' | undefined {
+  const record = finiteRecord(status, value, expected.ticket);
+  if (record === 'authority_required' || record === undefined) return record;
   const operation = expected.ticket.operation;
-  if (!ticket(record.ticket) || record.ticket.operation !== operation ||
-    record.ticket.actionDigest !== expected.ticket.actionDigest || record.ticket.decisionId !== expected.ticket.decisionId) return;
   const count = Object.keys(record).length;
   if (record.status === 'withdrawn' && count === 2) {
     // Withdrawal carries no fingerprint. Do not invent one from the expected agreement.

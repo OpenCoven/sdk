@@ -5,6 +5,7 @@ import {
   type CovenAutomationDefinitionReadRequest,
   type CovenFiniteRegistrationExpectation,
   type CovenFiniteRegistrationHistory,
+  type CovenFiniteRegistrationStatus, type CovenFiniteRegistrationStatusExpectation,
 } from '@opencoven/coven-client';
 import type { OperationContext } from '@opencoven/sdk-core';
 import { expect, expectTypeOf, test, vi } from 'vitest';
@@ -217,4 +218,161 @@ test('the socket writer rejects extra fields and commands on this read path', ()
   ]) {
     expect(() => definitionReadBytes(request as CovenAutomationDefinitionReadRequest)).toThrow();
   }
+});
+
+const statusAction = 'coven.automations.psyche.finite.status.v1';
+const principal = 'principal:coven-local-owner:' + 'a'.repeat(32);
+const statusExpected = {
+  ticket, expectedFingerprint: fingerprint, expectedPrincipalId: principal, expectedAutomationId: 'check',
+  expectedRevision: 1, expectedStartMs: Date.parse('2026-12-15T18:00:00.000Z'), expectedExpiryMs: Date.parse(expiresAt),
+  expectedCheckLimit: 3, expectedRepairLimit: 1,
+} satisfies CovenFiniteRegistrationStatusExpectation;
+const counters = { limit: 3, spent: 2, remaining: 1 };
+const observed = {
+  ...registered, automationId: 'check', revision: 1, observedAt: '2026-12-15T18:31:00.000Z', expiresAt,
+  checks: counters, repairs: { limit: 1, spent: 0, remaining: 1 }, checksWithoutSettlement: 1,
+};
+const wire = { action: statusAction, ticket, expectedPrincipalId: principal, expectedFingerprint: fingerprint };
+
+function statusEnvelope(result: unknown) {
+  return { ...envelope(result), action: statusAction };
+}
+
+function statusSetup(record: unknown = observed) {
+  return setup(statusEnvelope(record), 200, [statusAction]);
+}
+
+test.each([
+  ['registered', {}],
+  ['paused', {}],
+  ['blocked', {}],
+  ['check_budget_exhausted', { checks: { ...counters, spent: 3, remaining: 0 } }],
+  ['expired', { observedAt: expiresAt }],
+  ['not_started', { observedAt: '2026-12-14T18:15:00.000Z' }],
+  ['superseded', { observedAt: expiresAt }],
+  ['revoked', { observedAt: expiresAt }],
+] as const)('returns the %s snapshot with its independent counters and unresolved charges', async (status, changes) => {
+  const record = { ...observed, status, ...changes };
+  const { client, transport } = statusSetup(record);
+  const observer = { onEvent: vi.fn(), onObserverError: vi.fn() };
+  const answer = await client.getFiniteRegistrationStatus(statusExpected, { observer });
+  expectTypeOf(answer).toEqualTypeOf<CovenFiniteRegistrationStatus>();
+  const { ticket: original, ...projection } = record;
+  expect(answer).toEqual({ ...projection, operation: original.operation });
+  expect([answer, answer.checks, answer.repairs].every(Object.isFrozen)).toBe(true);
+  expect(transport.readDefinitions).toHaveBeenCalledExactlyOnceWith(wire, transport.capabilities.mock.calls[0]?.[0]);
+  const sent = transport.readDefinitions.mock.calls[0]![0];
+  if (sent.action !== statusAction) throw new Error('wrong action');
+  expect(Object.isFrozen(sent.ticket)).toBe(true);
+  expect(Object.getPrototypeOf(sent.ticket)).toBe(Object.prototype);
+  expect(JSON.parse(definitionReadBytes(sent).toString())).toEqual(wire);
+  expect(transport.sendCommand).not.toHaveBeenCalled();
+  const metadata = JSON.stringify(observer.onEvent.mock.calls);
+  expect(metadata).toContain('automations.getFiniteRegistrationStatus');
+  for (const secret of [principal, fingerprint, ticket.decisionId, ticket.actionDigest, operation, expiresAt]) {
+    expect(metadata).not.toContain(secret);
+  }
+});
+
+test.each([
+  { status: 'ok' }, { status: 'pending' }, { status: 'check_budget_exhausted' }, { status: 'expired' }, { status: 'not_started' },
+  { status: 'paused', observedAt: expiresAt }, { observedAt: expiresAt }, { observedAt: 'yesterday' },
+  { expiresAt: '2026-12-15T18:36:00.000Z' }, { at: expiresAt }, { at: '2026-12-15T17:30:02.000Z' },
+  { checks: { ...counters, spent: 3, remaining: 0 } }, { checks: { ...counters, remaining: 2 } },
+  { checks: { ...counters, spent: -1, remaining: 4 } }, { checks: { ...counters, remaining: 1.5 } },
+  { checks: { limit: 4, spent: 3, remaining: 1 } }, { checks: { ...counters, private: true } },
+  { repairs: { limit: 2, spent: 1, remaining: 1 } }, { repairs: { limit: 1, spent: 2, remaining: -1 } },
+  { checksWithoutSettlement: 3 }, { checksWithoutSettlement: -1 }, { checksWithoutSettlement: 0.5 },
+  { ticket: { ...ticket, actionDigest: fingerprint } }, { fingerprint: requestDigest },
+  { automationId: 'other' }, { revision: 2 }, { approved: true }, { principal },
+])('rejects an impossible or crossed lifecycle result %#', async (fields) => {
+  const { client } = statusSetup({ ...observed, ...fields });
+  await expect(client.getFiniteRegistrationStatus(statusExpected)).rejects.toMatchObject({ code: 'invalid_response' });
+});
+
+test.each([
+  { expectedPrincipalId: 'owner' }, { expectedPrincipalId: principal + '\n' }, { expectedFingerprint: 'abc' },
+  { expectedAutomationId: ' check' }, { expectedAutomationId: 'x'.repeat(4_097) }, { expectedRevision: 0 }, { expectedRevision: 33 },
+  { expectedStartMs: statusExpected.expectedExpiryMs }, { expectedExpiryMs: Infinity },
+  { expectedCheckLimit: 0 }, { expectedRepairLimit: -1 }, { expectedCheckLimit: 4_294_967_296 },
+  { ticket: { ...ticket, operation: 'bad' } }, { confirmRevocation: true },
+])('rejects an incomplete or ambiguous status expectation before capabilities %#', async (fields) => {
+  const { client, transport } = statusSetup();
+  await expect(client.getFiniteRegistrationStatus({ ...statusExpected, ...fields })).rejects.toMatchObject({ code: 'invalid_options' });
+  expect(transport.capabilities).not.toHaveBeenCalled();
+});
+
+test.each([
+  '', 'x'.repeat(97), 'invalid/id', 'invalid:id', 'middle\u0000control', 'line\nbreak', '.leading', '-leading', '_leading', 'é',
+])('rejects malformed automation IDs even with an exact reply echo %#', async expectedAutomationId => {
+  const { client, transport } = statusSetup({ ...observed, automationId: expectedAutomationId });
+  await expect(client.getFiniteRegistrationStatus({ ...statusExpected, expectedAutomationId }))
+    .rejects.toMatchObject({ code: 'invalid_options' });
+  expect(transport.capabilities).not.toHaveBeenCalled();
+  expect(transport.readDefinitions).not.toHaveBeenCalled();
+  expect(transport.sendCommand).not.toHaveBeenCalled();
+});
+
+test.each(['0', 'A.a_-' + '9'.repeat(91)])('accepts the authority ID boundary %#', async expectedAutomationId => {
+  const { client } = statusSetup({ ...observed, automationId: expectedAutomationId });
+  await expect(client.getFiniteRegistrationStatus({ ...statusExpected, expectedAutomationId }))
+    .resolves.toMatchObject({ automationId: expectedAutomationId });
+});
+
+test('retains the caller’s original terms and allows independent repair exhaustion', async () => {
+  const { client } = statusSetup({ ...observed, repairs: { limit: 1, spent: 1, remaining: 0 } });
+  const caller = structuredClone(statusExpected);
+  const pendingRead = client.getFiniteRegistrationStatus(caller);
+  caller.expectedRevision = 9;
+  caller.ticket.decisionId = 'changed';
+  await expect(pendingRead).resolves.toMatchObject({ status: 'registered', repairs: { remaining: 0 } });
+});
+
+test('history cannot enable status and an aborted status request cannot return another observation', async () => {
+  const { client, transport } = setup();
+  await expect(client.getFiniteRegistrationStatus(statusExpected)).rejects.toMatchObject({ code: 'capability_unsupported' });
+  expect(transport.readDefinitions).not.toHaveBeenCalled();
+  const configured = statusSetup();
+  const controller = new AbortController();
+  configured.transport.readDefinitions.mockImplementationOnce(() => {
+    controller.abort();
+    return Promise.resolve({ status: 200, body: Buffer.from(JSON.stringify(statusEnvelope(observed))) });
+  });
+  await expect(configured.client.getFiniteRegistrationStatus(statusExpected, { signal: controller.signal })).rejects.toMatchObject({ code: 'aborted' });
+  expect(configured.transport.readDefinitions).toHaveBeenCalledTimes(1);
+});
+
+test('keeps a missing, unconfirmed or changed registration unresolved without fallback', async () => {
+  const { client, transport } = setup({
+    ok: false, accepted: false, status: 'rejected', action: statusAction, reason: principal,
+    error: { code: 'AUTHORITY_REQUIRED', httpStatus: 403, message: 'private', retryable: false },
+  }, 403, [statusAction, action]);
+  const error: unknown = await client.getFiniteRegistrationStatus(statusExpected).catch((failure: unknown) => failure);
+  expect(error).toMatchObject({ code: 'authority_required', retryable: false });
+  expect(JSON.stringify(error)).not.toContain(principal);
+  expect(transport.readDefinitions).toHaveBeenCalledTimes(1);
+  expect(transport.sendCommand).not.toHaveBeenCalled();
+});
+
+test.each([
+  Buffer.alloc(16_385, 32),
+  Buffer.from(JSON.stringify(statusEnvelope(observed)).replace('"revision":1', '"revision":1,"revision":1')),
+  Buffer.from(JSON.stringify(statusEnvelope(observed)).replace('"revision":1', '"revision":1.0')),
+  envelope(observed),
+  { ...statusEnvelope(observed), error: { code: 'AUTHORITY_REQUIRED' } },
+])('rejects malformed or contradictory status envelopes %#', async (reply) => {
+  const { client } = setup(reply, 200, [statusAction]);
+  await expect(client.getFiniteRegistrationStatus(statusExpected)).rejects.toMatchObject({ code: 'invalid_response' });
+});
+
+test('the status writer rejects commands, extra properties and nested accessors without evaluating them', () => {
+  const getter = vi.fn(() => ticket.operation);
+  for (const request of [
+    { ...wire, confirmRevocation: true }, { ...wire, expectedPrincipalId: 'bad' },
+    { ...wire, action: 'coven.automations.psyche.finite.revoke.v1' },
+    { ...wire, ticket: Object.defineProperty({ ...ticket }, 'operation', { get: getter }) },
+  ]) {
+    expect(() => definitionReadBytes(request as CovenAutomationDefinitionReadRequest)).toThrow();
+  }
+  expect(getter).not.toHaveBeenCalled();
 });
