@@ -29,6 +29,10 @@ import {
   FINITE_STATUS, finiteStatus, statusRequest, type CovenFiniteRegistrationStatus,
   type CovenFiniteRegistrationStatusExpectation, type CovenFiniteRegistrationStatusRequest,
 } from './automations-finite-status.js';
+import {
+  FINITE_INSPECT, finiteInspection, inspectionRequest, type CovenFiniteRegistrationInspection,
+  type CovenFiniteRegistrationInspectionRequest,
+} from './automations-finite-inspection.js';
 import { missionGetBytes, type CovenMissionGetRequest } from './missions-get.js';
 
 /** Executable compatibility shape, not the normative rich AutomationDefinition. */
@@ -129,6 +133,7 @@ export type CovenAutomationDefinitionReadRequest =
   | CovenPsycheCheckRequest
   | CovenFiniteRegistrationLookupRequest
   | CovenFiniteRegistrationStatusRequest
+  | CovenFiniteRegistrationInspectionRequest
   | CovenAutomationEventsRequest;
 
 /** Finite response budgets for existing read actions. Definition-bearing reads
@@ -191,6 +196,10 @@ export function definitionReadBytes(request: CovenAutomationDefinitionReadReques
   if (action === 'coven.automations.events.subscribe.v1') return eventsRequestBytes(request);
   if (action === 'coven.automations.mission.get.v1') return missionGetBytes(request);
   const keys = Reflect.ownKeys(descriptors);
+  if (action === FINITE_INSPECT) {
+    const wire = inspectionRequest(request, true);
+    return wire === undefined ? invalid() : Buffer.from(JSON.stringify(wire));
+  }
   if (action === FINITE_STATUS) {
     const wire = statusRequest(request);
     return wire === undefined ? invalid() : Buffer.from(JSON.stringify(wire));
@@ -270,17 +279,25 @@ export function decodeDefinitionRead(
   request: CovenAutomationDefinitionReadRequest,
   operation: string,
   expected?: CovenPsycheCheckExpectation | CovenFiniteRegistrationExpectation | CovenFiniteRegistrationStatusExpectation,
-): CovenPsycheCheckHistory | CovenFiniteRegistrationHistory | CovenFiniteRegistrationStatus | CovenAutomationDefinitionList | CovenAutomationDefinition | CovenAutomationHealthResult | CovenAutomationRunsResult |
+): CovenPsycheCheckHistory | CovenFiniteRegistrationHistory | CovenFiniteRegistrationStatus | CovenFiniteRegistrationInspection |
+  CovenAutomationDefinitionList | CovenAutomationDefinition | CovenAutomationHealthResult | CovenAutomationRunsResult |
   CovenAutomationOccurrencesResult | CovenAutomationOccurrenceHistoryPage | CovenAutomationOccurrenceResult |
   CovenAutomationRunResult | CovenAutomationRunHistoryPage | CovenAutomationReceiptResult | CovenAutomationEventPage {
   const invalid = (): never => definitionReadFailure('invalid_response', operation);
   let value: unknown;
   try {
-    value = parsePolicyJson(bytes, definitionReadResponseLimit(request.action), request.action === CHECK_LOOKUP || request.action === FINITE_LOOKUP || request.action === FINITE_STATUS);
+    value = parsePolicyJson(bytes, definitionReadResponseLimit(request.action),
+      request.action === CHECK_LOOKUP || request.action === FINITE_LOOKUP || request.action === FINITE_STATUS ||
+      request.action === FINITE_INSPECT);
   } catch {
     return invalid();
   }
   if (!object(value) || value.action !== request.action) return invalid();
+  if (request.action === FINITE_INSPECT) {
+    const observation = finiteInspection(status, value, request);
+    if (observation === 'authority_required') return definitionReadFailure(observation, operation);
+    return observation ?? invalid();
+  }
   if (request.action === FINITE_STATUS) {
     if (expected === undefined || !('expectedFingerprint' in expected)) return invalid();
     const snapshot = finiteStatus(status, value, expected);

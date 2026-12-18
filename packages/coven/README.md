@@ -142,6 +142,7 @@ does not poll or activate Automations.
 | `lookupPsycheCheck()` | Historical v2 digest attempt | Same signed evidence checks |
 | `lookupFiniteRegistration()` | Historical decision | Same wire request and projection |
 | `getFiniteRegistrationStatus()` | Confirmed registration and independent allowances | Same wire request and projection |
+| `inspectFiniteRegistration()` | Agreement named by a selected definition or a retained predecessor | Same wire request and projection |
 | `events()`, `subscribe()` | Bounded domain event pages | Same pages and cancellation |
 | Normal/discovered client and `sdk.coven` | Explicit opt-in | Explicit opt-in |
 | `createDraft()`, `revise()`, `activate()`, `pause()`, `disable()`, `tombstone()` | Definition and lifecycle command envelopes | Same envelope and decoder |
@@ -367,6 +368,32 @@ Each allowance has its own `limit`, `spent` and `remaining` counters. A check wi
 Pending, withdrawn, inaccessible and mismatched registrations can all produce `authority_required`. Missing support produces `capability_unsupported`. Malformed or inconsistent replies produce `invalid_response`. Preserve uncertainty on failure. This method never retries, revokes or dispatches work.
 
 The producer contract follows the [finite check restriction](https://github.com/OpenCoven/coven/blob/f7ad0329eab3eaacdaa803e48a7c6fc57d471caf/docs/API-CONTRACT.md#finite-check-restriction) and its [owner-local lifecycle](https://github.com/OpenCoven/coven/blob/f7ad0329eab3eaacdaa803e48a7c6fc57d471caf/crates/coven-cli/src/automations/psyche_bridge/finite/acceptance/lifecycle.rs).
+
+### Recover an agreement after restart
+
+Use `inspectFiniteRegistration()` on the authenticated owner-local transport when you have the selected automation and its current definition revision. No registration ticket is needed. Ask for the agreement referenced by that definition or specify an exact retained revision in its signed chain.
+
+```ts
+const selected = await automations.get(automationId, { signal });
+if (selected.routine !== null) {
+  const selection = { automationId: selected.routine.id, expectedRevision: selected.revision };
+  const current = await automations.inspectFiniteRegistration(selection, { signal });
+  showAgreement(current);
+  if (current.previous !== null) {
+    const previous = await automations.inspectFiniteRegistration({
+      ...selection, agreementRevision: current.revision - 1,
+    }, { signal });
+    if (previous.fingerprint !== current.previous) throw new Error('Agreement chain changed');
+    showAgreement(previous);
+  }
+}
+```
+
+The current definition revision, the definition revision at acceptance and the agreement revision can all differ. For example, a display edit can leave `definitionRevision` at 4, `acceptedDefinitionRevision` at 3 and `revision` at 2. Supply the current definition revision as `expectedRevision` even for a historical read. Omit `agreementRevision` to select the referenced agreement. An explicit choice must be an integer from 1 through 32. A missing, stale or inaccessible selection stays unresolved. The client never switches to a different revision or scans other registrations.
+
+Each call requires the exact `coven.automations.psyche.finite.inspect.v1` advertisement. The producer caps its compact result at 4 KiB. The SDK checks that bound and limits the entire reply to 16 KiB. It returns the observed lifecycle and allowances, confirmation and validity times, the agreement fingerprint and predecessor, and the accepted evidence policy. The criteria, scope, triggers and checker are digests. The freshness interval and response describe the agreement. They establish neither a recent check result nor permission to act. A charged check without a settlement remains unresolved. The projection excludes tickets, operation IDs, authority proofs, raw work content and worker settings.
+
+The [owner inspection contract](https://github.com/OpenCoven/coven/blob/0506b87e55c4ce8ec6d5ab9d6e3cf420d50a8e2c/crates/coven-cli/src/automations/psyche_bridge/finite/acceptance/inspection.rs) verifies the retained record for the exact selection. Continue using `getFiniteRegistrationStatus()` when you have the original confirmation and reviewed terms.
 
 ### Inspect an original Psyche check
 

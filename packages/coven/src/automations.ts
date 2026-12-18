@@ -23,6 +23,9 @@ import {
 } from './automations-psyche-check.js';
 import { CHECK_PROFILE } from './automations-psyche-outcome.js';
 import {
+  FINITE_INSPECT, inspectionRequest, type CovenFiniteRegistrationInspection, type CovenFiniteRegistrationSelection,
+} from './automations-finite-inspection.js';
+import {
   FINITE_STATUS, statusExpectation, type CovenFiniteRegistrationStatus, type CovenFiniteRegistrationStatusExpectation,
 } from './automations-finite-status.js';
 import { historyCursor } from './automations-history.js';
@@ -525,6 +528,16 @@ export class CovenAutomationsClient {
     ) as CovenFiniteRegistrationHistory;
   }
 
+  /** Inspect the agreement named by an exact current definition, or one retained predecessor. */
+  async inspectFiniteRegistration(
+    selection: CovenFiniteRegistrationSelection,
+    options: OperationOptions = {},
+  ): Promise<CovenFiniteRegistrationInspection> {
+    const request = inspectionRequest(selection);
+    if (request === undefined) return definitionReadFailure('invalid_options', 'automations.inspectFiniteRegistration');
+    return await this.#read(request, options) as CovenFiniteRegistrationInspection;
+  }
+
   /** Inspect the registration and charged budgets as observed by the owner-local daemon. */
   async getFiniteRegistrationStatus(
     expected: CovenFiniteRegistrationStatusExpectation,
@@ -559,7 +572,8 @@ export class CovenAutomationsClient {
     request: CovenAutomationDefinitionReadRequest,
     options: OperationOptions,
     expected?: CovenPsycheCheckExpectation | CovenFiniteRegistrationExpectation | CovenFiniteRegistrationStatusExpectation,
-  ): Promise<CovenPsycheCheckHistory | CovenFiniteRegistrationHistory | CovenFiniteRegistrationStatus | CovenAutomationDefinitionList | CovenAutomationDefinition | CovenAutomationHealthResult | CovenAutomationRunsResult |
+  ): Promise<CovenPsycheCheckHistory | CovenFiniteRegistrationHistory | CovenFiniteRegistrationStatus | CovenFiniteRegistrationInspection |
+    CovenAutomationDefinitionList | CovenAutomationDefinition | CovenAutomationHealthResult | CovenAutomationRunsResult |
     CovenAutomationOccurrencesResult | CovenAutomationOccurrenceHistoryPage | CovenAutomationOccurrenceResult |
     CovenAutomationRunResult | CovenAutomationRunHistoryPage | CovenAutomationReceiptResult | CovenAutomationEventPage> {
     const operation = request.action === 'coven.automations.definition.list.v1' ? 'automations.list'
@@ -571,6 +585,7 @@ export class CovenAutomationsClient {
       : request.action === 'coven.automations.run.history.v1' ? 'automations.runHistory'
       : request.action === CHECK_LOOKUP ? 'automations.lookupPsycheCheck'
       : request.action === FINITE_LOOKUP ? 'automations.lookupFiniteRegistration'
+      : request.action === FINITE_INSPECT ? 'automations.inspectFiniteRegistration'
       : request.action === FINITE_STATUS ? 'automations.getFiniteRegistrationStatus'
       : request.action === 'coven.automations.receipt.get.v1' ? 'automations.getReceipt'
       : request.action === 'coven.automations.events.subscribe.v1' ? 'automations.events'
@@ -593,7 +608,8 @@ export class CovenAutomationsClient {
           checkReadContext(context, operation);
           const advertised = decode(response.status, response.body);
           if (advertised.status !== 'available' || !advertised.actions.includes(request.action) ||
-            ((request.action === CHECK_LOOKUP || request.action === FINITE_LOOKUP || request.action === FINITE_STATUS) && (advertised.policy !== 'allow' ||
+            ((request.action === CHECK_LOOKUP || request.action === FINITE_LOOKUP || request.action === FINITE_STATUS ||
+              request.action === FINITE_INSPECT) && (advertised.policy !== 'allow' ||
               advertised.actions.filter((action) => action === request.action).length !== 1))) {
             return definitionReadFailure('capability_unsupported', operation);
           }

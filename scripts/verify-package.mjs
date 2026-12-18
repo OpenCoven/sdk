@@ -317,6 +317,7 @@ import {
   type CovenAutomationReceiptTrustContext, type CovenAutomationReceiptVerification,
   type CovenPsycheCheckExpectation, type CovenPsycheCheckHistory, type CovenPsycheCheckPin, type CovenPsycheCheckRequest,
   type CovenFiniteRegistrationExpectation, type CovenFiniteRegistrationHistory,
+  type CovenFiniteRegistrationInspection, type CovenFiniteRegistrationInspectionRequest, type CovenFiniteRegistrationSelection,
   type CovenFiniteRegistrationBudget, type CovenFiniteRegistrationStatus, type CovenFiniteRegistrationStatusExpectation,
   type CovenAutomationDefinitionDocument, type CovenAutomationDefinitionDigestResult,
   type CovenAutomationEventIntegrity, type CovenAutomationEventReduction,
@@ -419,6 +420,20 @@ const charged: CovenFiniteRegistrationBudget = observed.checks;
 await automations.getFiniteRegistrationStatus(registration);
 // @ts-expect-error a status snapshot never returns the owner's principal
 observed.expectedPrincipalId;
+const selection: CovenFiniteRegistrationSelection = { automationId: 'check', expectedRevision: 4 };
+const inspectionRequest: CovenFiniteRegistrationInspectionRequest = {
+  action: 'coven.automations.psyche.finite.inspect.v1', ...selection, agreementRevision: 1,
+};
+const inspection: CovenFiniteRegistrationInspection = await automations.inspectFiniteRegistration(selection);
+inspection.response satisfies 'Observe' | 'Propose' | 'RequestAuthorization';
+inspection.checks satisfies CovenFiniteRegistrationBudget;
+await automations.inspectFiniteRegistration({ ...selection, agreementRevision: 1 });
+// @ts-expect-error a definition revision is required even for a historical agreement
+await automations.inspectFiniteRegistration({ automationId: 'check', agreementRevision: 1 });
+// @ts-expect-error null does not select the current agreement
+await automations.inspectFiniteRegistration({ ...selection, agreementRevision: null });
+// @ts-expect-error inspection does not disclose an operation ID
+inspection.operation;
 declare const admitted: CovenPsycheCheckExpectation;
 const trustedPin: CovenPsycheCheckPin = admitted.pin;
 const checkRequest: CovenPsycheCheckRequest = {
@@ -552,6 +567,7 @@ const operationEvents = [];
 const contexts = [];
 const listAction = 'coven.automations.definition.list.v1';
 const lookupAction = 'coven.automations.psyche.finite.lookup.v1';
+const inspectAction = 'coven.automations.psyche.finite.inspect.v1';
 const statusAction = 'coven.automations.psyche.finite.status.v1';
 const principal = 'principal:coven-local-owner:' + 'e'.repeat(32);
 const operation = '8d37c049-9a3f-4652-9dc4-94eb953b3485';
@@ -563,6 +579,14 @@ const record = { status: 'registered', ticket, at: '2026-12-15T18:30:02.000Z', f
 const snapshot = {
   ...record, automationId: 'check', revision: 1, observedAt: '2026-12-15T18:30:03.000Z', expiresAt: '2026-12-15T18:35:02.000Z',
   checks: { limit: 3, spent: 1, remaining: 2 }, repairs: { limit: 0, spent: 0, remaining: 0 }, checksWithoutSettlement: 1,
+};
+const selected = { automationId: snapshot.automationId, expectedRevision: 4 };
+const { ticket: _ticket, ...observation } = snapshot;
+const inspection = {
+  ...observation, definitionRevision: 4, acceptedDefinitionRevision: 2, previous: null, startsAt: snapshot.at,
+  criteria: 'sha256:' + '1'.repeat(64), scope: 'sha256:' + '2'.repeat(64),
+  triggers: 'sha256:' + '3'.repeat(64), checker: 'sha256:' + '4'.repeat(64),
+  freshnessSeconds: 600, response: 'RequestAuthorization', status: 'paused',
 };
 const checkAction = 'coven.automations.psyche.lookup.v1';
 const checkProfile = 'coven.psyche.two-lane-digest.v2';
@@ -598,7 +622,7 @@ const automationsClient = new CovenClient({
       contexts.push(context);
       return { status: 200, body: Buffer.from(JSON.stringify({ capabilities: [{
         id: 'coven.automations', label: 'Automations', adapter: 'coven-daemon', status: 'available',
-        policy: 'allow', actions: [listAction, eventsAction, checkAction, lookupAction, statusAction], variantNegotiation: {
+        policy: 'allow', actions: [listAction, eventsAction, checkAction, lookupAction, statusAction, inspectAction], variantNegotiation: {
           version: 1, contractProfile: 'coven.automations.v1', description: 'Negotiation',
           supported: { triggers: [], conditions: [], actions: [], triggerPolicies: [], deliveryPolicies: [], retentionPolicies: [] },
           experimental: [], refused: [], negotiationRules: [],
@@ -607,6 +631,13 @@ const automationsClient = new CovenClient({
     },
     readDefinitions: async (request, context) => {
       contexts.push(context);
+      if (request.action === inspectAction) {
+        const choice = request.agreementRevision === undefined ? {} : { agreementRevision: request.agreementRevision };
+        assert.deepEqual(request, { action: inspectAction, ...selected, ...choice });
+        return { status: 200, body: Buffer.from(JSON.stringify({
+          ok: true, accepted: true, action: inspectAction, status: 'completed', result: inspection,
+        })) };
+      }
       if (request.action === statusAction) {
         assert.deepEqual(request, { action: statusAction, ticket, expectedPrincipalId: principal, expectedFingerprint: record.fingerprint });
         return { status: 200, body: Buffer.from(JSON.stringify({
@@ -719,6 +750,12 @@ await assert.rejects(automations.getFiniteRegistrationStatus({ ...reviewed, expe
   (error) => isCovenClientError(error) && error.code === 'invalid_response');
 assert.ok(!JSON.stringify(operationEvents).includes(principal));
 console.log('Packed finite registration status passed.');
+assert.deepEqual(await automations.inspectFiniteRegistration(selected), inspection);
+assert.deepEqual(await automations.inspectFiniteRegistration({ ...selected, agreementRevision: 1 }), inspection);
+await assert.rejects(automations.inspectFiniteRegistration({ ...selected, agreementRevision: 2 }),
+  (error) => isCovenClientError(error) && error.code === 'invalid_response');
+assert.ok(!JSON.stringify(operationEvents).includes(inspection.checker));
+console.log('Packed finite registration inspection passed.');
 await assert.rejects(automations.lookupPsycheCheck(admission),
   (error) => isCovenClientError(error) && error.code === 'not_found');
 await assert.rejects(automations.lookupPsycheCheck(admission),

@@ -103,8 +103,8 @@ function matchesRequest(input: unknown, expected: CovenFiniteRegistrationExpecta
     expected.ticket.decisionId.endsWith(':' + event.request_digest.slice(7, 23));
 }
 
-export function finiteRecord(
-  status: number, value: Record<string, unknown>, expected: CovenFiniteRegistrationExpectation['ticket'],
+export function finiteEnvelope(
+  status: number, value: Record<string, unknown>,
 ): Record<string, unknown> | 'authority_required' | undefined {
   // The producer deliberately conflates missing records with unavailable authority.
   if (status === 403 && value.ok === false && value.accepted === false && value.status === 'rejected' &&
@@ -113,7 +113,14 @@ export function finiteRecord(
     value.error.retryable === false) return 'authority_required';
   if (status !== 200 || Object.keys(value).length !== 5 || value.ok !== true ||
     value.accepted !== true || value.status !== 'completed' || !object(value.result)) return;
-  const record = value.result;
+  return value.result;
+}
+
+export function finiteRecord(
+  status: number, value: Record<string, unknown>, expected: CovenFiniteRegistrationExpectation['ticket'],
+): Record<string, unknown> | 'authority_required' | undefined {
+  const record = finiteEnvelope(status, value);
+  if (record === 'authority_required' || record === undefined) return record;
   if (!ticket(record.ticket) || record.ticket.operation !== expected.operation ||
     record.ticket.actionDigest !== expected.actionDigest || record.ticket.decisionId !== expected.decisionId) return;
   return record;
