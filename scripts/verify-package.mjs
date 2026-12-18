@@ -318,6 +318,7 @@ import {
   type CovenPsycheCheckExpectation, type CovenPsycheCheckHistory, type CovenPsycheCheckPin, type CovenPsycheCheckRequest,
   type CovenFiniteRegistrationExpectation, type CovenFiniteRegistrationHistory,
   type CovenFiniteRegistrationInspection, type CovenFiniteRegistrationInspectionRequest, type CovenFiniteRegistrationSelection,
+  type CovenFiniteSubjectObservation, type CovenFiniteSubjectRecord, type CovenFiniteSubjectRequest, type CovenFiniteSubjectSelection,
   type CovenFiniteRegistrationBudget, type CovenFiniteRegistrationStatus, type CovenFiniteRegistrationStatusExpectation,
   type CovenAutomationDefinitionDocument, type CovenAutomationDefinitionDigestResult,
   type CovenAutomationEventIntegrity, type CovenAutomationEventReduction,
@@ -434,6 +435,19 @@ await automations.inspectFiniteRegistration({ automationId: 'check', agreementRe
 await automations.inspectFiniteRegistration({ ...selection, agreementRevision: null });
 // @ts-expect-error inspection does not disclose an operation ID
 inspection.operation;
+declare const draftSubject: CovenFiniteSubjectSelection;
+const subjectWire: CovenFiniteSubjectRequest = { action: 'coven.automations.psyche.finite.subject.v1', ...draftSubject };
+const unsignedDraft: CovenFiniteSubjectObservation = await automations.observeFiniteSubject(draftSubject);
+unsignedDraft.unsigned satisfies true;
+const originalDraft: CovenFiniteSubjectRecord = unsignedDraft.observation;
+originalDraft.subject.dispatch.audience satisfies 'psyche.automation.v1';
+// @ts-expect-error draft observation requires a full registration reference
+await automations.observeFiniteSubject({ automationId: 'draft', expectedRevision: 1 });
+// @ts-expect-error the original object has no SDK marker
+originalDraft.unsigned;
+// @ts-expect-error the observation conveys no signed decision
+unsignedDraft.ticket;
+void subjectWire;
 declare const admitted: CovenPsycheCheckExpectation;
 const trustedPin: CovenPsycheCheckPin = admitted.pin;
 const checkRequest: CovenPsycheCheckRequest = {
@@ -567,6 +581,7 @@ const operationEvents = [];
 const contexts = [];
 const listAction = 'coven.automations.definition.list.v1';
 const lookupAction = 'coven.automations.psyche.finite.lookup.v1';
+const subjectAction = 'coven.automations.psyche.finite.subject.v1';
 const inspectAction = 'coven.automations.psyche.finite.inspect.v1';
 const statusAction = 'coven.automations.psyche.finite.status.v1';
 const principal = 'principal:coven-local-owner:' + 'e'.repeat(32);
@@ -603,6 +618,8 @@ const admission = {
     validFrom: '2025-01-01T00:00:00.000Z', validUntil: null, revokedAt: null,
   },
 };
+const draftSubject = { automationId: 'draft', expectedRevision: 2, expectedReference: 'registration:v1:' + '6'.repeat(64) };
+let subjectReads = 0;
 let checkReads = 0;
 const eventsAction = 'coven.automations.events.subscribe.v1';
 const eventStream = { kind: 'automation', id: 'morning' };
@@ -622,7 +639,7 @@ const automationsClient = new CovenClient({
       contexts.push(context);
       return { status: 200, body: Buffer.from(JSON.stringify({ capabilities: [{
         id: 'coven.automations', label: 'Automations', adapter: 'coven-daemon', status: 'available',
-        policy: 'allow', actions: [listAction, eventsAction, checkAction, lookupAction, statusAction, inspectAction], variantNegotiation: {
+        policy: 'allow', actions: [listAction, eventsAction, checkAction, lookupAction, statusAction, inspectAction, subjectAction], variantNegotiation: {
           version: 1, contractProfile: 'coven.automations.v1', description: 'Negotiation',
           supported: { triggers: [], conditions: [], actions: [], triggerPolicies: [], deliveryPolicies: [], retentionPolicies: [] },
           experimental: [], refused: [], negotiationRules: [],
@@ -631,6 +648,16 @@ const automationsClient = new CovenClient({
     },
     readDefinitions: async (request, context) => {
       contexts.push(context);
+      if (request.action === subjectAction) {
+        assert.deepEqual(request, { action: subjectAction, ...draftSubject });
+        if (++subjectReads === 1) return { status: 403, body: Buffer.from(JSON.stringify({
+          action: subjectAction, ok: false, accepted: false, status: 'rejected', reason: 'private',
+          error: { code: 'AUTHORITY_REQUIRED', httpStatus: 403, retryable: false, message: 'private' },
+        })) };
+        return { status: 200, body: Buffer.from(JSON.stringify({
+          action: subjectAction, ok: true, accepted: true, status: 'completed', result: inspection,
+        })) };
+      }
       if (request.action === inspectAction) {
         const choice = request.agreementRevision === undefined ? {} : { agreementRevision: request.agreementRevision };
         assert.deepEqual(request, { action: inspectAction, ...selected, ...choice });
@@ -756,6 +783,12 @@ await assert.rejects(automations.inspectFiniteRegistration({ ...selected, agreem
   (error) => isCovenClientError(error) && error.code === 'invalid_response');
 assert.ok(!JSON.stringify(operationEvents).includes(inspection.checker));
 console.log('Packed finite registration inspection passed.');
+for (const code of ['authority_required', 'invalid_response']) {
+  await assert.rejects(automations.observeFiniteSubject(draftSubject), (error) => isCovenClientError(error) && error.code === code);
+}
+assert.equal(subjectReads, 2);
+assert.ok(!JSON.stringify(operationEvents).includes(draftSubject.expectedReference));
+console.log('Packed finite subject selection and refusal passed.');
 await assert.rejects(automations.lookupPsycheCheck(admission),
   (error) => isCovenClientError(error) && error.code === 'not_found');
 await assert.rejects(automations.lookupPsycheCheck(admission),

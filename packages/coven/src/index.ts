@@ -23,6 +23,9 @@ export type {
   CovenFiniteRegistrationInspection, CovenFiniteRegistrationInspectionRequest, CovenFiniteRegistrationSelection,
 } from './automations-finite-inspection.js';
 export type {
+  CovenFiniteSubjectObservation, CovenFiniteSubjectRecord, CovenFiniteSubjectRequest, CovenFiniteSubjectSelection,
+} from './automations-finite-subject.js';
+export type {
   CovenFiniteRegistrationBudget, CovenFiniteRegistrationStatus,
   CovenFiniteRegistrationStatusExpectation, CovenFiniteRegistrationStatusRequest,
 } from './automations-finite-status.js';
