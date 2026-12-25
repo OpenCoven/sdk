@@ -1,0 +1,46 @@
+name: Packed SDK Psyche and Compass qualification
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 9 * * 2'
+  pull_request:
+    paths:
+      - '.github/workflows/psyche-compass.yml'
+      - 'conformance/psyche-compass/**'
+      - 'packages/core/**'
+      - 'packages/cave/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '.node-version'
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version-file: .node-version
+      - name: Prepare native toolchains
+        run: |
+          corepack enable
+          rustup toolchain install 1.89.0 --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Qualify both packed consumers
+        env:
+          # The pinned Cave TypeScript build exceeds the hosted default 2 GiB heap.
+          NODE_OPTIONS: --max-old-space-size=6144
+          CONFORMANCE_RECEIPT: ${{ runner.temp }}/psyche-compass.json
+        run: corepack pnpm@10.34.0 run conformance:psyche-compass
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: psyche-compass-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/psyche-compass.json
+          if-no-files-found: error
