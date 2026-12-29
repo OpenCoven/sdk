@@ -75,6 +75,12 @@ export type {
   CovenAutomationCommandResult,
   CovenAutomationLifecycleCommand,
   CovenAutomationLifecycleOptions,
+  CovenAutomationAttemptRetried,
+  CovenAutomationOccurrenceCancelled,
+  CovenAutomationRetryTarget,
+  CovenAutomationRunControlCommand,
+  CovenAutomationRunControlRequest,
+  CovenAutomationRunControlResult,
 } from './automations-commands.js';
 export type {
   CovenAutomationAttempt,

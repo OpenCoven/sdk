@@ -148,7 +148,8 @@ does not poll or activate Automations.
 | `events()`, `subscribe()` | Bounded domain event pages | Same pages and cancellation |
 | Normal/discovered client and `sdk.coven` | Explicit opt-in | Explicit opt-in |
 | `createDraft()`, `revise()`, `activate()`, `pause()`, `disable()`, `tombstone()` | Definition and lifecycle command envelopes | Same envelope and decoder |
-| TCP fallback, run/cancel/retry commands, generic receipt authentication | Not supported | Not supported |
+| `cancelOccurrence()`, `retryAttempt()` | Run command envelopes, when advertised | Same envelope and decoder |
+| TCP fallback, run-now/recover commands, generic receipt authentication | Not supported | Not supported |
 
 Windows requires a current-user SID, owner-only ACL, nonempty pipe identity,
 positive server PID, and process creation time before connecting. Before any
@@ -772,6 +773,14 @@ if (outcome.outcome === 'rejected' && outcome.error.code === 'REVISION_CONFLICT'
 - an optional `correlationId`.
 
 `options` may carry a `reason` of up to 500 characters (not for `tombstone`) and the usual `signal`, `timeoutMs` and `observer`. Every field is validated before any I/O, and a bad value fails with `invalid_options`.
+
+**Cancel and retry.** `cancelOccurrence(occurrenceId, context, options?)` and `retryAttempt(target, context, options?)` target a run, so they take no `expectedRevision`, and their results carry no `revision`. They use the same envelope, send gate and outcomes.
+
+- **Cancel** settles work that has not started at once. Running work is stopped first: until then the answer is `rejected` with `CANCEL_PENDING`, which is a request in progress and not a failure. Resend with the same `adoptionKey` to learn how it ended. A committed result has `status: 'cancelled'`, or `'recovery_required'` when the producer cannot tell how the work ended.
+- **Retry** names the ended attempt exactly: `{ runId, priorAttemptNumber, priorDisposition }`, where the disposition is `failed`, `timed_out` or `cancelled`. The producer holds a failed run open only until its deadline, and refuses work whose outcome nobody knows with `AMBIGUOUS_RETRY_FORBIDDEN`. `options.note` replaces `reason`.
+- An answer about another run or occurrence is `outcome_unknown`, never a success.
+
+Neither command proves authority or certifies a result.
 
 **The send gate.** A command is sent only when the producer advertises both `coven.automations.command.v1` and the command's own action, such as `coven.automations.definition.pause.v1`. Otherwise it fails with `capability_unsupported`, and nothing is sent. The built-in Unix and Windows transports serialize a freshly rebuilt, exactly keyed envelope for these commands and refuse anything else. For `createDraft` and `revise` they also recompute the definition's digest and refuse a body that does not match its `integrity`, a create that is not `revision: 1` in `draft`, or a revise that is not `expectedRevision + 1`. A transport without `sendCommand` cannot mutate: the call fails with `unsupported_operation`.
 
