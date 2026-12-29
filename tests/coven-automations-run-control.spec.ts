@@ -97,8 +97,8 @@ test('retryAttempt names the exact failed attempt and returns the new one', asyn
 });
 
 test.each([
-  ['CANCEL_PENDING', 409, true], ['ILLEGAL_TRANSITION', 422, false], ['AUTHORITY_REQUIRED', 403, false],
-] as const)('a %s refusal of a cancel is typed, without the message', async (code, status, retryable) => {
+  ['CANCEL_PENDING', 409, true], ['CANCEL_PENDING', 409, false], ['ILLEGAL_TRANSITION', 422, false], ['AUTHORITY_REQUIRED', 403, false],
+] as const)('a %s (%i, retryable %s) refusal of a cancel is typed, without the message', async (code, status, retryable) => {
   const { client } = setup(rejected(CANCEL, code, status, retryable), status);
   await expect(client.cancelOccurrence('occ.notes-1', context)).resolves.toEqual({
     outcome: 'rejected', command: CANCEL, adoptionKey: context.adoptionKey, error: { code, retryable },

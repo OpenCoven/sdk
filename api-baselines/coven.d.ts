@@ -1253,7 +1253,8 @@ declare class CovenAutomationsClient {
     /**
      * Cancels one occurrence. Work that has not started is cancelled at once;
      * running work is stopped first, and answers `CANCEL_PENDING` until it has
-     * been. Resend with the same `adoptionKey` to learn how that ended.
+     * been. Resend a `retryable` one with the same `adoptionKey`; otherwise read
+     * the occurrence, because the producer may only repeat its stored refusal.
      */
     cancelOccurrence(occurrenceId: string, context: CovenAutomationCommandContext, options?: CovenAutomationLifecycleOptions & OperationOptions): Promise<CovenAutomationRunControlResult<CovenAutomationOccurrenceCancelled>>;
     /**

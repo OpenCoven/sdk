@@ -776,7 +776,7 @@ if (outcome.outcome === 'rejected' && outcome.error.code === 'REVISION_CONFLICT'
 
 **Cancel and retry.** `cancelOccurrence(occurrenceId, context, options?)` and `retryAttempt(target, context, options?)` target a run, so they take no `expectedRevision`, and their results carry no `revision`. They use the same envelope, send gate and outcomes.
 
-- **Cancel** settles work that has not started at once. Running work is stopped first: until then the answer is `rejected` with `CANCEL_PENDING`, which is a request in progress and not a failure. Resend with the same `adoptionKey` to learn how it ended. A committed result has `status: 'cancelled'`, or `'recovery_required'` when the producer cannot tell how the work ended.
+- **Cancel** settles work that has not started at once. Running work is stopped first: until then the answer is `rejected` with `CANCEL_PENDING`, which means "not settled yet" and not "failed". When that refusal is `retryable`, resend with the same `adoptionKey`. When it is not, read the occurrence to learn how it ended: the producer stores some of these refusals, so the same key can repeat one for good, and a later cancel then needs a fresh key. A committed result has `status: 'cancelled'`, or `'recovery_required'` when the producer cannot tell how the work ended.
 - **Retry** names the ended attempt exactly: `{ runId, priorAttemptNumber, priorDisposition }`, where the disposition is `failed`, `timed_out` or `cancelled`. The producer holds a failed run open only until its deadline, and refuses work whose outcome nobody knows with `AMBIGUOUS_RETRY_FORBIDDEN`. `options.note` replaces `reason`.
 - An answer about another run or occurrence is `outcome_unknown`, never a success.
 
