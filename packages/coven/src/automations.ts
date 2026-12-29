@@ -38,7 +38,10 @@ import { historyCursor } from './automations-history.js';
 import type { CovenMissionCommandRequest } from './missions-commands.js';
 import type { CovenMissionGetRequest } from './missions-get.js';
 import {
-  COMMAND_ENVELOPE_ACTION, commandOptions, decodeCommand, definitionRequest, lifecycleRequest,
+  COMMAND_ENVELOPE_ACTION, commandOptions, decodeCommand, decodeRunControl, definitionRequest, lifecycleRequest,
+  runControlRequest, type CovenAutomationAttemptRetried, type CovenAutomationOccurrenceCancelled,
+  type CovenAutomationRetryTarget, type CovenAutomationRunControlCommand, type CovenAutomationRunControlRequest,
+  type CovenAutomationRunControlResult,
   type CovenAutomationCommandContext, type CovenAutomationCommandRequest, type CovenAutomationCommandResult,
   type CovenAutomationDraftInput, type CovenAutomationLifecycleCommand, type CovenAutomationLifecycleOptions,
   type CovenAutomationRevisionInput,
@@ -108,7 +111,10 @@ export interface CovenAutomationsTransport {
    * cancel. Optional: a transport without it cannot mutate, and commands fail
    * with `unsupported_operation`.
    */
-  sendCommand?(request: CovenAutomationCommandRequest | CovenMissionCommandRequest, context: OperationContext): Promise<{
+  sendCommand?(
+    request: CovenAutomationCommandRequest | CovenAutomationRunControlRequest | CovenMissionCommandRequest,
+    context: OperationContext,
+  ): Promise<{
     readonly status: number;
     readonly body: Uint8Array;
   }>;
@@ -391,7 +397,7 @@ export class CovenAutomationsClient {
     const operation = 'automations.createDraft';
     const [request, operationOptions] =
       this.#definitionRequest('definition.create.v1', operation, undefined, undefined, definition, context, options);
-    return await this.#command(request, operation, operationOptions);
+    return await this.#command(request, operation, operationOptions, decodeCommand);
   }
 
   /**
@@ -409,7 +415,7 @@ export class CovenAutomationsClient {
     const operation = 'automations.revise';
     const [request, operationOptions] =
       this.#definitionRequest('definition.revise.v1', operation, automationId, expectedRevision, definition, context, options);
-    return await this.#command(request, operation, operationOptions);
+    return await this.#command(request, operation, operationOptions, decodeCommand);
   }
 
   #definitionRequest(
@@ -431,6 +437,62 @@ export class CovenAutomationsClient {
     } catch (error) {
       throw new CovenClientError(normalizeCovenError(error, operation));
     }
+  }
+
+  /**
+   * Cancels one occurrence. Work that has not started is cancelled at once;
+   * running work is stopped first, and answers `CANCEL_PENDING` until it has
+   * been. Resend a `retryable` one with the same `adoptionKey`; otherwise read
+   * the occurrence, because the producer may only repeat its stored refusal.
+   */
+  async cancelOccurrence(
+    occurrenceId: string,
+    context: CovenAutomationCommandContext,
+    options: CovenAutomationLifecycleOptions & OperationOptions = {},
+  ): Promise<CovenAutomationRunControlResult<CovenAutomationOccurrenceCancelled>> {
+    return await this.#runControl('occurrence.cancel.v1', 'automations.cancelOccurrence', { occurrenceId }, context, options, 'reason') as
+      CovenAutomationRunControlResult<CovenAutomationOccurrenceCancelled>;
+  }
+
+  /**
+   * Opens one new attempt for a run held after the named attempt ended. The
+   * producer holds such a run only until its deadline, and refuses a retry of
+   * work whose outcome nobody knows.
+   */
+  async retryAttempt(
+    target: CovenAutomationRetryTarget,
+    context: CovenAutomationCommandContext,
+    options: { readonly note?: string } & OperationOptions = {},
+  ): Promise<CovenAutomationRunControlResult<CovenAutomationAttemptRetried>> {
+    return await this.#runControl('attempt.retry.v1', 'automations.retryAttempt', target, context, options, 'note') as
+      CovenAutomationRunControlResult<CovenAutomationAttemptRetried>;
+  }
+
+  async #runControl(
+    command: CovenAutomationRunControlCommand,
+    operation: string,
+    target: unknown,
+    context: CovenAutomationCommandContext,
+    options: OperationOptions,
+    words: 'reason' | 'note',
+  ): Promise<CovenAutomationRunControlResult<unknown>> {
+    let request: CovenAutomationRunControlRequest;
+    let operationOptions: OperationOptions;
+    try {
+      const owned = commandOptions(options, [words, 'signal', 'timeoutMs', 'observer']);
+      const ids = commandOptions(target, command === 'occurrence.cancel.v1'
+        ? ['occurrenceId']
+        : ['runId', 'priorAttemptNumber', 'priorDisposition']);
+      if (owned === undefined || ids === undefined) return definitionReadFailure('invalid_options', operation);
+      const { [words]: said, ...rest } = owned;
+      operationOptions = rest;
+      request = runControlRequest(
+        command, { ...ids, ...(Object.hasOwn(owned, words) ? { [words]: said } : {}) }, context, operation,
+      );
+    } catch (error) {
+      throw new CovenClientError(normalizeCovenError(error, operation));
+    }
+    return await this.#command(request, operation, operationOptions, decodeRunControl);
   }
 
   async #lifecycle(
@@ -455,14 +517,15 @@ export class CovenAutomationsClient {
     } catch (error) {
       throw new CovenClientError(normalizeCovenError(error, operation));
     }
-    return await this.#command(request, operation, operationOptions);
+    return await this.#command(request, operation, operationOptions, decodeCommand);
   }
 
-  async #command(
-    request: CovenAutomationCommandRequest,
+  async #command<Request extends CovenAutomationCommandRequest | CovenAutomationRunControlRequest, Result>(
+    request: Request,
     operation: string,
     options: OperationOptions,
-  ): Promise<CovenAutomationCommandResult> {
+    decodeResult: (status: number, bytes: Uint8Array, request: Request) => Result | undefined,
+  ): Promise<Result> {
     const observer = options.observer ?? this.#options.operation?.observer;
     // Once the request is handed to the transport, a failure cannot prove the
     // command was not applied, so it surfaces as `outcome_unknown`.
@@ -493,7 +556,7 @@ export class CovenAutomationsClient {
           sent = true;
           const result = await send(request, context);
           // A decoded answer is the producer's truth even if the caller aborts now.
-          return decodeCommand(result.status, result.body, request) ?? unknown();
+          return decodeResult(result.status, result.body, request) ?? unknown();
         },
       );
     } catch (error) {

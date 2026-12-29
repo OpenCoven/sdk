@@ -335,6 +335,10 @@ Coven v0.4.9 implements the run-control commands `occurrence.runNow.v1`,
 `occurrence.recover.v1` (coven#1218–#1221). SDK #343 re-pinned the canary to
 `@opencoven/cli@0.4.9` and required the daemon to advertise all five. The SDK
 still does not send them: they are Phase 3, which waits for coven#857 and #858.
+On 2026-12-28 the maintainer made one exception, for `occurrence.cancel.v1` and
+`attempt.retry.v1` only (OpenCoven/coven-cave#5217): `cancelOccurrence()` and
+`retryAttempt()` send them now. The other three stay in Phase 3, and so does any
+certified or authority-bearing claim about these two.
 The base-artifact lock and daemon fixture now both target v0.4.10, producer
 `d6afbffde4f815a538f65185c80da2d0ee951d2d`, contract content `528b900c`.
 The protocol bundle reproduces byte-for-byte from that source and matches the

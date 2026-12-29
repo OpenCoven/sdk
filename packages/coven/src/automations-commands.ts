@@ -144,9 +144,65 @@ export interface CovenAutomationCommandRequest {
     });
 }
 
+/** Run commands this SDK sends. They target a run, not a definition revision. */
+export type CovenAutomationRunControlCommand = 'occurrence.cancel.v1' | 'attempt.retry.v1';
+
+/** The failed attempt a retry is issued against, named exactly. */
+export interface CovenAutomationRetryTarget {
+  readonly runId: string;
+  readonly priorAttemptNumber: number;
+  /** How it ended. Work whose outcome nobody knows (`ambiguous`) is never retried here. */
+  readonly priorDisposition: 'failed' | 'timed_out' | 'cancelled';
+}
+
+/** The run command envelope sent on the control-action wire. */
+export interface CovenAutomationRunControlRequest {
+  readonly action: typeof COMMAND_ENVELOPE_ACTION;
+  readonly envelope:
+    | (CommandEnvelopeBase & {
+      readonly command: 'occurrence.cancel.v1';
+      readonly payload: { readonly occurrenceId: string; readonly reason?: string };
+    })
+    | (CommandEnvelopeBase & {
+      readonly command: 'attempt.retry.v1';
+      readonly payload: CovenAutomationRetryTarget & { readonly note?: string };
+    });
+}
+
+/** A cancellation the producer finished. While it is still stopping work it refuses with `CANCEL_PENDING`. */
+export interface CovenAutomationOccurrenceCancelled {
+  readonly occurrenceId: string;
+  /** `recovery_required`: the producer cannot tell how the work ended. */
+  readonly status: 'cancelled' | 'recovery_required';
+}
+
+/** The attempt a retry opened. The scheduler starts it. */
+export interface CovenAutomationAttemptRetried {
+  readonly runId: string;
+  readonly occurrenceId: string;
+  readonly attemptId: string;
+  readonly attemptNumber: number;
+  readonly priorDisposition: CovenAutomationRetryTarget['priorDisposition'];
+  readonly status: 'planned';
+}
+
+/** The typed answer to a run command. `result` also keeps any other field the producer reported. */
+export type CovenAutomationRunControlResult<Result> =
+  | {
+    readonly outcome: 'committed' | 'replayed';
+    readonly command: CovenAutomationRunControlCommand;
+    readonly adoptionKey: string;
+    readonly result: Result & Readonly<Record<string, unknown>>;
+    /** Present when `replayed`: when the key first committed. */
+    readonly replay?: { readonly firstCommittedAt: string };
+  }
+  | (Omit<CovenAutomationCommandRejected, 'command'> & { readonly command: CovenAutomationRunControlCommand });
+
 const ADOPTION_KEY = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u;
 const PRINCIPAL_ID = /^[A-Za-z0-9][A-Za-z0-9._:@-]*$/u;
 const CORRELATION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u;
+const RUN_OBJECT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
+const RETRYABLE: readonly unknown[] = ['failed', 'timed_out', 'cancelled'];
 const AUTOMATION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 
 function patterned(value: unknown, pattern: RegExp, min: number, max: number): value is string {
@@ -313,6 +369,31 @@ export function lifecycleRequest(
   } as const);
 }
 
+/** Builds a validated run command, or fails with `invalid_options` before any I/O. */
+export function runControlRequest(
+  command: CovenAutomationRunControlCommand,
+  target: unknown,
+  context: unknown,
+  operation: string,
+): CovenAutomationRunControlRequest {
+  const invalid = (): never => commandFailure('invalid_options', operation);
+  const cancel = command === 'occurrence.cancel.v1';
+  const words = cancel ? 'reason' : 'note';
+  const payload = commandOptions(target, cancel
+    ? ['occurrenceId', words]
+    : ['runId', 'priorAttemptNumber', 'priorDisposition', words]);
+  const owned = commandOptions(context, ['adoptionKey', 'intent', 'principalId', 'correlationId']);
+  if (payload === undefined || !validContext(owned) ||
+    !patterned(cancel ? payload.occurrenceId : payload.runId, RUN_OBJECT_ID, 1, 160) ||
+    (!cancel && (!integer(payload.priorAttemptNumber, 1) || !RETRYABLE.includes(payload.priorDisposition))) ||
+    (Object.hasOwn(payload, words) && !text(payload[words], 500))) return invalid();
+  if (Object.hasOwn(payload, words)) payload[words] = (payload[words] as string).trim();
+  return deepFreeze({
+    action: COMMAND_ENVELOPE_ACTION,
+    envelope: { ...envelopeBase(owned), command, payload },
+  } as unknown as CovenAutomationRunControlRequest);
+}
+
 /** Largest command response accepted: definition answers can carry four copies of the definition. */
 export function commandResponseLimit(command: string): number {
   if (command === 'mission.submit.v1' || command === 'mission.cancel.v1') return MISSION_RESPONSE_MAX_BYTES;
@@ -341,11 +422,13 @@ export function commandOptions(options: unknown, allowed: readonly string[]): Re
 
 /**
  * Serializes a command for the built-in transports: the four lifecycle
- * commands, or create/revise with a complete definition whose digest matches
- * its body. Anything else is refused, so this hook cannot carry another
+ * commands, the two run commands, or create/revise with a complete definition
+ * whose digest matches its body. Anything else is refused, so this hook cannot carry another
  * mutation. Only a rebuilt value is serialized, never the caller's object.
  */
-export function commandBytes(request: CovenAutomationCommandRequest | CovenMissionCommandRequest): Buffer {
+export function commandBytes(
+  request: CovenAutomationCommandRequest | CovenAutomationRunControlRequest | CovenMissionCommandRequest,
+): Buffer {
   const invalid = (): never => commandFailure('invalid_options', 'automations.command');
   let rebuilt: unknown;
   try {
@@ -376,6 +459,9 @@ export function commandBytes(request: CovenAutomationCommandRequest | CovenMissi
         Object.hasOwn(payload, 'reason') ? { reason: payload.reason } : {},
         'automations.command',
       );
+    } else if (envelope.command === 'occurrence.cancel.v1' || envelope.command === 'attempt.retry.v1') {
+      if (Object.hasOwn(envelope, 'expectedRevision')) return invalid();
+      rebuilt = runControlRequest(envelope.command, payload, context, 'automations.command');
     } else if (envelope.command === 'definition.create.v1' || envelope.command === 'definition.revise.v1') {
       const revise = envelope.command === 'definition.revise.v1';
       if (!only(envelope.payload, ['definition']) || !validContext(context) ||
@@ -427,22 +513,27 @@ function typedError(value: unknown): CovenAutomationCommandRejected['error'] | u
   };
 }
 
-/**
- * Decodes the producer's answer. A response that does not prove what happened
- * yields `undefined`: the caller treats that as an unknown outcome.
- */
-export function decodeCommand(
+interface CommittedAnswer<Command extends string> {
+  readonly outcome: 'committed' | 'replayed';
+  readonly command: Command;
+  readonly adoptionKey: string;
+  readonly result: Record<string, unknown>;
+  readonly replay?: { readonly firstCommittedAt: string };
+  readonly response: Record<string, unknown>;
+}
+
+/** What every command answer has in common, checked against what was sent. */
+function decodeAnswer<Command extends string>(
   status: number,
   bytes: Uint8Array,
-  request: CovenAutomationCommandRequest,
-): CovenAutomationCommandResult | undefined {
+  { command, adoptionKey }: { readonly command: Command; readonly adoptionKey: string },
+): CommittedAnswer<Command> | (Omit<CovenAutomationCommandRejected, 'command'> & { readonly command: Command }) | undefined {
   let value: unknown;
   try {
-    value = parsePolicyJson(bytes, commandResponseLimit(request.envelope.command));
+    value = parsePolicyJson(bytes, commandResponseLimit(command));
   } catch {
     return undefined;
   }
-  const { command, adoptionKey } = request.envelope;
   if (!object(value) || value.action !== COMMAND_ENVELOPE_ACTION) return undefined;
   const response = value.result;
   if (response === undefined || response === null) {
@@ -461,27 +552,69 @@ export function decodeCommand(
   }
   if ((response.outcome !== 'committed' && response.outcome !== 'replayed') || status !== 200 ||
     value.ok !== true || value.accepted !== true || value.status !== 'completed' ||
-    Object.hasOwn(response, 'error') || !integer(response.revision, 1) ||
-    !object(response.result)) return undefined;
+    Object.hasOwn(response, 'error') || !object(response.result)) return undefined;
   const replayed = response.outcome === 'replayed';
   const replay = response.replay;
   if (replayed !== Object.hasOwn(response, 'replay') ||
     (replayed && (!object(replay) || typeof replay.firstCommittedAt !== 'string'))) return undefined;
+  return {
+    outcome: response.outcome, command, adoptionKey, result: response.result, response,
+    ...(replayed ? { replay: { firstCommittedAt: (replay as { firstCommittedAt: string }).firstCommittedAt } } : {}),
+  };
+}
+
+/**
+ * Decodes the producer's answer. A response that does not prove what happened
+ * yields `undefined`: the caller treats that as an unknown outcome.
+ */
+export function decodeCommand(
+  status: number,
+  bytes: Uint8Array,
+  request: CovenAutomationCommandRequest,
+): CovenAutomationCommandResult | undefined {
+  const answer = decodeAnswer(status, bytes, request.envelope);
+  if (answer === undefined || answer.outcome === 'rejected') return answer;
+  const { command, adoptionKey, result, response, replay } = answer;
   const eventRef = response.eventRef;
-  if (Object.hasOwn(response, 'eventRef') &&
-    (!object(eventRef) || typeof eventRef.stream !== 'string' || !integer(eventRef.sequence, 0))) return undefined;
+  if (!integer(response.revision, 1) || (Object.hasOwn(response, 'eventRef') &&
+    (!object(eventRef) || typeof eventRef.stream !== 'string' || !integer(eventRef.sequence, 0)))) return undefined;
   const committed = {
     command,
     adoptionKey,
     revision: response.revision,
-    result: response.result,
+    result,
     ...(Object.hasOwn(response, 'eventRef')
       ? { eventRef: { stream: (eventRef as { stream: string }).stream, sequence: (eventRef as { sequence: number }).sequence } }
       : {}),
   };
-  return replayed
-    ? { outcome: 'replayed', ...committed, replay: { firstCommittedAt: (replay as { firstCommittedAt: string }).firstCommittedAt } }
-    : { outcome: 'committed', ...committed };
+  return replay === undefined
+    ? { outcome: 'committed', ...committed }
+    : { outcome: 'replayed', ...committed, replay };
+}
+
+/** Whether a committed result answers exactly this run command. */
+function answersRunControl(result: Record<string, unknown>, { envelope }: CovenAutomationRunControlRequest): boolean {
+  if (envelope.command === 'occurrence.cancel.v1') {
+    return result.occurrenceId === envelope.payload.occurrenceId &&
+      (result.status === 'cancelled' || result.status === 'recovery_required');
+  }
+  const { runId, priorAttemptNumber, priorDisposition } = envelope.payload;
+  return result.runId === runId && result.priorDisposition === priorDisposition && result.status === 'planned' &&
+    integer(result.attemptNumber, priorAttemptNumber + 1) &&
+    patterned(result.occurrenceId, RUN_OBJECT_ID, 1, 160) && patterned(result.attemptId, RUN_OBJECT_ID, 1, 160);
+}
+
+/** Decodes a run command's answer; `undefined` when it does not prove what happened. */
+export function decodeRunControl(
+  status: number,
+  bytes: Uint8Array,
+  request: CovenAutomationRunControlRequest,
+): CovenAutomationRunControlResult<unknown> | undefined {
+  const answer = decodeAnswer(status, bytes, request.envelope);
+  if (answer === undefined || answer.outcome === 'rejected') return answer;
+  if (!answersRunControl(answer.result, request)) return undefined;
+  const { outcome, command, adoptionKey, result, replay } = answer;
+  return { outcome, command, adoptionKey, result, ...(replay === undefined ? {} : { replay }) };
 }
 
 /** The control-action wrapper of a refusal: nothing accepted or committed. */
